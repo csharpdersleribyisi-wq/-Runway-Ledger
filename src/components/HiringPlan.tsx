@@ -1,0 +1,393 @@
+import React, { useState } from 'react';
+import { Plus, Trash2, Users } from 'lucide-react';
+import { Department, PlannedHire } from '../types/model';
+import { formatCurrency, formatMonthYear } from '../lib/formatters';
+
+interface HiringPlanProps {
+  hires: PlannedHire[];
+  horizonMonths: number;
+  startYear: number;
+  startMonth: number;
+  payrollBurdenPct: number;
+  onUpdateHires: (hires: PlannedHire[]) => void;
+}
+
+const QUICK_TEMPLATES: Array<{
+  role: string;
+  department: Department;
+  annualSalary: number;
+}> = [
+  { role: 'Senior Software Engineer', department: 'Engineering', annualSalary: 165000 },
+  { role: 'Account Executive', department: 'Go-to-Market', annualSalary: 135000 },
+  { role: 'Product Designer', department: 'Product & Design', annualSalary: 145000 },
+  { role: 'Product Manager', department: 'Product & Design', annualSalary: 155000 },
+  { role: 'Customer Success Manager', department: 'Go-to-Market', annualSalary: 105000 },
+];
+
+const DEPARTMENTS: Department[] = [
+  'Engineering',
+  'Product & Design',
+  'Go-to-Market',
+  'Operations',
+];
+
+export const HiringPlan: React.FC<HiringPlanProps> = ({
+  hires,
+  horizonMonths,
+  startYear,
+  startMonth,
+  payrollBurdenPct,
+  onUpdateHires,
+}) => {
+  const [newRole, setNewRole] = useState('');
+  const [newDept, setNewDept] = useState<Department>('Engineering');
+  const [newSalary, setNewSalary] = useState(150000);
+  const [newCount, setNewCount] = useState(1);
+  const [newStartMonth, setNewStartMonth] = useState(6);
+
+  const burdenMult = 1 + payrollBurdenPct / 100;
+
+  const activeHeadcountTotal = hires
+    .filter((h) => h.enabled && h.startMonth <= horizonMonths)
+    .reduce((sum, h) => sum + h.count, 0);
+
+  const peakMonthlyPayroll = hires
+    .filter((h) => h.enabled && h.startMonth <= horizonMonths)
+    .reduce((sum, h) => sum + h.count * (h.annualSalary / 12) * burdenMult, 0);
+
+  const handleAddHire = (e: React.FormEvent) => {
+    e.preventDefault();
+    const roleName = newRole.trim() || `${newDept} Hire`;
+    const created: PlannedHire = {
+      id: `hire-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: roleName,
+      department: newDept,
+      annualSalary: Math.max(20000, newSalary),
+      count: Math.max(1, Math.round(newCount)),
+      startMonth: Math.max(1, Math.min(horizonMonths, Math.round(newStartMonth))),
+      enabled: true,
+    };
+    onUpdateHires([...hires, created]);
+    setNewRole('');
+  };
+
+  const handleQuickAdd = (tpl: (typeof QUICK_TEMPLATES)[number]) => {
+    const maxCurrentMonth = hires.reduce((mx, h) => Math.max(mx, h.startMonth), 1);
+    const suggestedMonth = Math.min(horizonMonths, Math.max(2, maxCurrentMonth + 2));
+    const created: PlannedHire = {
+      id: `hire-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: tpl.role,
+      department: tpl.department,
+      annualSalary: tpl.annualSalary,
+      count: 1,
+      startMonth: suggestedMonth,
+      enabled: true,
+    };
+    onUpdateHires([...hires, created]);
+  };
+
+  const updateHire = (id: string, patch: Partial<PlannedHire>) => {
+    onUpdateHires(hires.map((h) => (h.id === id ? { ...h, ...patch } : h)));
+  };
+
+  const deleteHire = (id: string) => {
+    onUpdateHires(hires.filter((h) => h.id !== id));
+  };
+
+  const sortedHires = [...hires].sort((a, b) => a.startMonth - b.startMonth);
+
+  return (
+    <div className="space-y-6">
+      {/* Header Summary Strip */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Planned Hiring Schedule by Month
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Adjust start months, headcount, or pause roles to test burn sensitivity and runway
+              impact in real time.
+            </p>
+          </div>
+          <div className="flex items-center gap-6 text-right font-mono tabular-nums">
+            <div>
+              <div className="text-xs font-sans text-slate-500">End Headcount</div>
+              <div className="text-xl font-semibold text-slate-900">{activeHeadcountTotal}</div>
+            </div>
+            <div className="h-8 w-px bg-slate-200" />
+            <div>
+              <div className="text-xs font-sans text-slate-500">
+                Full-Scale Payroll (+{payrollBurdenPct}% burden)
+              </div>
+              <div className="text-xl font-semibold text-slate-900">
+                {formatCurrency(peakMonthlyPayroll)}/mo
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Quick-Add Role Buttons */}
+        <div className="pt-4 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500 mr-1">Quick add role:</span>
+          {QUICK_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.role}
+              type="button"
+              onClick={() => handleQuickAdd(tpl)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-teal-600 hover:bg-teal-50 hover:text-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{tpl.role}</span>
+              <span className="font-mono text-slate-400">
+                {formatCurrency(tpl.annualSalary, true)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Interactive Hiring Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {sortedHires.length === 0 ? (
+          <div className="p-12 text-center">
+            <Users className="mx-auto h-8 w-8 text-slate-400" />
+            <h3 className="mt-3 text-sm font-semibold text-slate-900">No hires modeled yet</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Add your founding team and upcoming hires below to model fully-loaded payroll burn.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                  <th className="py-3 pl-5 pr-3 w-12">Active</th>
+                  <th className="py-3 px-3 min-w-[200px]">Role / Title</th>
+                  <th className="py-3 px-3 w-40">Department</th>
+                  <th className="py-3 px-3 w-20 text-right">Qty</th>
+                  <th className="py-3 px-3 w-36 text-right">Base Salary / yr</th>
+                  <th className="py-3 px-3 min-w-[210px]">Start Month</th>
+                  <th className="py-3 px-3 w-36 text-right">Loaded Cost / mo</th>
+                  <th className="py-3 pl-3 pr-5 w-12 text-right"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {sortedHires.map((hire) => {
+                  const monthlyLoaded =
+                    hire.count * (hire.annualSalary / 12) * burdenMult;
+                  const startDate = formatMonthYear(
+                    startYear,
+                    startMonth,
+                    hire.startMonth - 1
+                  ).short;
+
+                  return (
+                    <tr
+                      key={hire.id}
+                      className={`transition-colors hover:bg-slate-50/80 ${
+                        !hire.enabled ? 'opacity-50 bg-slate-50/40' : ''
+                      }`}
+                    >
+                      <td className="py-2.5 pl-5 pr-3">
+                        <input
+                          type="checkbox"
+                          checked={hire.enabled}
+                          aria-label={`Toggle ${hire.role}`}
+                          onChange={(e) =>
+                            updateHire(hire.id, { enabled: e.target.checked })
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer accent-teal-700"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="text"
+                          value={hire.role}
+                          aria-label="Role title"
+                          onChange={(e) => updateHire(hire.id, { role: e.target.value })}
+                          className="w-full rounded border border-transparent bg-transparent px-2 py-1 text-sm font-medium text-slate-900 hover:border-slate-200 focus:border-teal-700 focus:bg-white focus:outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          value={hire.department}
+                          aria-label="Department"
+                          onChange={(e) =>
+                            updateHire(hire.id, {
+                              department: e.target.value as Department,
+                            })
+                          }
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-teal-700 focus:outline-none"
+                        >
+                          {DEPARTMENTS.map((dept) => (
+                            <option key={dept} value={dept}>
+                              {dept}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={hire.count}
+                          aria-label="Headcount quantity"
+                          onChange={(e) =>
+                            updateHire(hire.id, {
+                              count: Math.max(1, Math.round(Number(e.target.value) || 1)),
+                            })
+                          }
+                          className="w-16 rounded-md border border-slate-200 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <div className="relative inline-flex items-center">
+                          <span className="pointer-events-none absolute left-2 font-mono text-xs text-slate-400">
+                            $
+                          </span>
+                          <input
+                            type="number"
+                            min={10000}
+                            step={5000}
+                            value={hire.annualSalary}
+                            aria-label="Annual salary"
+                            onChange={(e) =>
+                              updateHire(hire.id, {
+                                annualSalary: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-28 rounded-md border border-slate-200 bg-white pl-5 pr-2 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                          />
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="range"
+                            min={1}
+                            max={horizonMonths}
+                            step={1}
+                            value={Math.min(horizonMonths, hire.startMonth)}
+                            aria-label={`Start month for ${hire.role}`}
+                            onChange={(e) =>
+                              updateHire(hire.id, { startMonth: Number(e.target.value) })
+                            }
+                            className="w-28"
+                          />
+                          <span className="font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                            M{hire.startMonth} · {startDate}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-xs font-medium text-slate-900 tabular-nums">
+                        {hire.enabled ? formatCurrency(monthlyLoaded) : '$0 (Paused)'}
+                      </td>
+                      <td className="py-2.5 pl-3 pr-5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => deleteHire(hire.id)}
+                          aria-label={`Remove ${hire.role}`}
+                          className="rounded p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Custom Hire Add Form */}
+        <form
+          onSubmit={handleAddHire}
+          className="border-t border-slate-200 bg-slate-50/70 px-5 py-4 flex flex-wrap items-end gap-3"
+        >
+          <div className="flex-1 min-w-[180px]">
+            <label htmlFor="new-role" className="block text-xs font-medium text-slate-600 mb-1">
+              Custom Role Title
+            </label>
+            <input
+              id="new-role"
+              type="text"
+              placeholder="e.g. Staff Backend Engineer"
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+          <div className="w-40">
+            <label htmlFor="new-dept" className="block text-xs font-medium text-slate-600 mb-1">
+              Department
+            </label>
+            <select
+              id="new-dept"
+              value={newDept}
+              onChange={(e) => setNewDept(e.target.value as Department)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+            >
+              {DEPARTMENTS.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="w-24">
+            <label htmlFor="new-qty" className="block text-xs font-medium text-slate-600 mb-1">
+              Headcount
+            </label>
+            <input
+              id="new-qty"
+              type="number"
+              min={1}
+              max={20}
+              value={newCount}
+              onChange={(e) => setNewCount(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+          <div className="w-32">
+            <label htmlFor="new-salary" className="block text-xs font-medium text-slate-600 mb-1">
+              Annual Salary ($)
+            </label>
+            <input
+              id="new-salary"
+              type="number"
+              min={20000}
+              step={5000}
+              value={newSalary}
+              onChange={(e) => setNewSalary(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+          <div className="w-28">
+            <label htmlFor="new-month" className="block text-xs font-medium text-slate-600 mb-1">
+              Start Month
+            </label>
+            <input
+              id="new-month"
+              type="number"
+              min={1}
+              max={horizonMonths}
+              value={newStartMonth}
+              onChange={(e) => setNewStartMonth(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Planned Hire</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};
