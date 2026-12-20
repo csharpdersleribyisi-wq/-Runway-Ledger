@@ -171,16 +171,16 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
           <table className="w-full border-collapse text-right text-xs font-mono tabular-nums">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 font-sans text-[11px] font-semibold text-slate-500">
-                <th className="py-2.5 pl-6 pr-3 text-left">Month</th>
-                <th className="py-2.5 px-2 text-center">Mode</th>
-                <th className="py-2.5 px-2.5 text-right">HC</th>
-                <th className="py-2.5 px-2.5">New + Exp MRR</th>
-                <th className="py-2.5 px-2.5">Churn</th>
-                <th className="py-2.5 px-2.5">Ending MRR (Edit)</th>
-                <th className="py-2.5 px-2.5">Gross Profit</th>
-                <th className="py-2.5 px-2.5">Total OpEx (Edit)</th>
-                <th className="py-2.5 px-2.5">Net Cash Flow</th>
-                <th className="py-2.5 pl-2.5 pr-6">Ending Cash (Edit)</th>
+                <th className="py-2.5 pl-5 pr-2 text-left">Month</th>
+                <th className="py-2.5 px-1.5 text-center">Mode</th>
+                <th className="py-2.5 px-1.5 text-right">HC</th>
+                <th className="py-2.5 px-2">New + Exp</th>
+                <th className="py-2.5 px-2">Churn</th>
+                <th className="py-2.5 px-2">Ending MRR (Edit)</th>
+                <th className="py-2.5 px-2">Cash Collected</th>
+                <th className="py-2.5 px-2">Total OpEx (Edit)</th>
+                <th className="py-2.5 px-2">Net Cash Flow</th>
+                <th className="py-2.5 pl-2 pr-5">Ending Cash (Edit)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -203,7 +203,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                         : ''
                     }`}
                   >
-                    <td className="py-2 pl-6 pr-3 text-left font-sans whitespace-nowrap">
+                    <td className="py-2 pl-5 pr-2 text-left font-sans whitespace-nowrap">
                       <span className="font-mono font-medium text-slate-500 mr-2">
                         M{String(m.monthIndex).padStart(2, '0')}
                       </span>
@@ -229,7 +229,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                       )}
                     </td>
 
-                    <td className="py-2 px-2 text-center font-sans">
+                    <td className="py-2 px-1.5 text-center font-sans">
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
@@ -254,16 +254,16 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-2 px-2.5 text-slate-600">{m.activeHeadcount}</td>
-                    <td className="py-2 px-2.5 text-teal-700">
+                    <td className="py-2 px-1.5 text-slate-600">{m.activeHeadcount}</td>
+                    <td className="py-2 px-2 text-teal-700">
                       +{formatCurrency(m.newMrr + m.expansionMrr)}
                     </td>
-                    <td className="py-2 px-2.5 text-red-600">
+                    <td className="py-2 px-2 text-red-600">
                       -{formatCurrency(m.churnedMrr)}
                     </td>
 
                     {/* Inline Editable Ending MRR */}
-                    <td className="py-1.5 px-2">
+                    <td className="py-1.5 px-1.5">
                       <input
                         type="number"
                         aria-label={`Ending MRR for Month ${m.monthIndex}`}
@@ -283,12 +283,12 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                       />
                     </td>
 
-                    <td className="py-2 px-2.5 text-slate-700">
-                      {formatCurrency(m.grossProfit)}
+                    <td className="py-2 px-2 text-slate-700" title={`Prepay timing delta: ${formatSignedCurrency(m.workingCapitalBoost)}`}>
+                      <span>{formatCurrency(m.cashCollected)}</span>
                     </td>
 
                     {/* Inline Editable Total OpEx */}
-                    <td className="py-1.5 px-2">
+                    <td className="py-1.5 px-1.5">
                       <input
                         type="number"
                         aria-label={`Total OpEx for Month ${m.monthIndex}`}
@@ -309,7 +309,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                     </td>
 
                     <td
-                      className={`py-2 px-2.5 font-medium ${
+                      className={`py-2 px-2 font-medium ${
                         m.netCashFlow >= 0 ? 'text-green-700' : 'text-amber-700'
                       }`}
                     >
@@ -317,7 +317,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                     </td>
 
                     {/* Inline Editable Ending Cash */}
-                    <td className="py-1.5 pl-2 pr-6">
+                    <td className="py-1.5 pl-1.5 pr-5">
                       <input
                         type="number"
                         aria-label={`Ending Cash for Month ${m.monthIndex}`}
@@ -329,7 +329,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                         onChange={(e) =>
                           handleCellEdit(m.monthIndex, 'endingCash', e.target.value)
                         }
-                        className={`w-28 rounded border px-1.5 py-1 text-right font-mono text-xs font-semibold tabular-nums focus:border-teal-700 focus:bg-white focus:outline-none ${
+                        className={`w-26 rounded border px-1.5 py-1 text-right font-mono text-xs font-semibold tabular-nums focus:border-teal-700 focus:bg-white focus:outline-none ${
                           ov && typeof ov.endingCash === 'number'
                             ? 'border-teal-600 bg-teal-50/50 text-teal-900'
                             : m.endingCash <= 0

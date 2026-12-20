@@ -496,6 +496,14 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
               <span className="font-sans text-slate-500">Ending MRR</span>
               <span className="text-slate-900">{formatCurrency(hovered.endingMrr)}</span>
             </div>
+            {Math.abs(hovered.workingCapitalBoost) >= 1 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-slate-500">Cash Collected</span>
+                <span className={hovered.workingCapitalBoost > 0 ? 'text-teal-700' : 'text-amber-700'}>
+                  {formatCurrency(hovered.cashCollected)}
+                </span>
+              </div>
+            )}
             {hovered.capitalInjection !== 0 && (
               <div className="flex justify-between">
                 <span className="font-sans text-slate-500">Cash Events</span>
@@ -1018,3 +1026,244 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
     </div>
   );
 };
+
+interface BoardCasesChartProps {
+  downsideMonths: MonthlyProjection[];
+  baseMonths: MonthlyProjection[];
+  upsideMonths: MonthlyProjection[];
+  startingCash: number;
+}
+
+export const BoardCasesChart: React.FC<BoardCasesChartProps> = ({
+  downsideMonths,
+  baseMonths,
+  upsideMonths,
+  startingCash,
+}) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 270;
+  const pad = { top: 24, right: 24, bottom: 38, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { minVal, ticks, yFor, xFor, downsidePath, basePath, upsidePath, bandPath } = useMemo(() => {
+    const allValues = [
+      startingCash,
+      ...downsideMonths.map((m) => m.endingCash),
+      ...baseMonths.map((m) => m.endingCash),
+      ...upsideMonths.map((m) => m.endingCash),
+    ];
+    const rawMin = Math.min(0, ...allValues);
+    const rawMax = Math.max(startingCash, ...allValues, 50000);
+    const scale = getNiceTicks(rawMin, rawMax, 5);
+
+    const yFn = (val: number) => {
+      const ratio = (val - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+
+    const len = baseMonths.length;
+    const xFn = (idx: number) => {
+      if (len <= 1) return pad.left;
+      return pad.left + (idx / (len - 1)) * plotW;
+    };
+
+    const toPath = (arr: MonthlyProjection[]) =>
+      arr
+        .map((m, i) => `${i === 0 ? 'M' : 'L'} ${xFn(i).toFixed(1)} ${yFn(m.endingCash).toFixed(1)}`)
+        .join(' ');
+
+    const upPts = upsideMonths.map((m, i) => `${xFn(i).toFixed(1)} ${yFn(m.endingCash).toFixed(1)}`);
+    const dnPts = downsideMonths
+      .map((m, i) => `${xFn(i).toFixed(1)} ${yFn(m.endingCash).toFixed(1)}`)
+      .reverse();
+    const band =
+      upPts.length > 0 && dnPts.length > 0
+        ? `M ${upPts.join(' L ')} L ${dnPts.join(' L ')} Z`
+        : '';
+
+    return {
+      minVal: scale.min,
+      ticks: scale.ticks,
+      yFor: yFn,
+      xFor: xFn,
+      downsidePath: toPath(downsideMonths),
+      basePath: toPath(baseMonths),
+      upsidePath: toPath(upsideMonths),
+      bandPath: band,
+    };
+  }, [downsideMonths, baseMonths, upsideMonths, startingCash, plotH, plotW, pad.left, pad.top]);
+
+  const zeroY = yFor(0);
+  const xTickStep = baseMonths.length <= 24 ? 3 : 6;
+  const hoveredBase = hoverIdx !== null ? baseMonths[hoverIdx] : null;
+  const hoveredDown = hoverIdx !== null ? downsideMonths[hoverIdx] : null;
+  const hoveredUp = hoverIdx !== null ? upsideMonths[hoverIdx] : null;
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Downside, Base, and Upside cash trajectory comparison chart"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <clipPath id="boardPlotClip">
+            <rect x={pad.left} y={pad.top} width={plotW} height={plotH} />
+          </clipPath>
+        </defs>
+
+        {minVal < 0 && (
+          <rect
+            x={pad.left}
+            y={zeroY}
+            width={plotW}
+            height={Math.max(0, pad.top + plotH - zeroY)}
+            fill="#fef2f2"
+          />
+        )}
+
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          const isZero = tick === 0;
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={isZero ? '#dc2626' : '#e2e8f0'}
+                strokeWidth={isZero ? 1.25 : 1}
+                strokeDasharray={isZero ? '4 4' : undefined}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className={`text-[11px] font-mono tabular-nums ${
+                  isZero ? 'fill-red-600 font-semibold' : 'fill-slate-500'
+                }`}
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        <g clipPath="url(#boardPlotClip)">
+          {bandPath && <path d={bandPath} fill="#0f766e" fillOpacity={0.07} />}
+          <path
+            d={upsidePath}
+            fill="none"
+            stroke="#16a34a"
+            strokeWidth="2"
+            strokeDasharray="5 3"
+            strokeLinejoin="round"
+          />
+          <path
+            d={downsidePath}
+            fill="none"
+            stroke="#d97706"
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            strokeLinejoin="round"
+          />
+          <path
+            d={basePath}
+            fill="none"
+            stroke="#0f766e"
+            strokeWidth="2.75"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </g>
+
+        {baseMonths.map((m, i) => {
+          const isFirst = i === 0;
+          const isLast = i === baseMonths.length - 1;
+          const isStep = (i + 1) % xTickStep === 0;
+          if (!isFirst && !isLast && !isStep) return null;
+          return (
+            <text
+              key={m.monthIndex}
+              x={xFor(i)}
+              y={height - 10}
+              textAnchor={isFirst ? 'start' : isLast ? 'end' : 'middle'}
+              className="text-[11px] font-mono fill-slate-500 tabular-nums"
+            >
+              {m.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {hoverIdx !== null && hoveredBase && hoveredDown && hoveredUp && (
+          <g>
+            <line
+              x1={xFor(hoverIdx)}
+              x2={xFor(hoverIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#475569"
+              strokeWidth={1}
+              strokeDasharray="2 2"
+            />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hoveredUp.endingCash)} r={4} fill="#16a34a" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hoveredBase.endingCash)} r={4.5} fill="#0f766e" stroke="#fff" strokeWidth={2} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hoveredDown.endingCash)} r={4} fill="#d97706" stroke="#fff" strokeWidth={1.5} />
+          </g>
+        )}
+
+        {baseMonths.map((m, i) => {
+          const colW = plotW / Math.max(1, baseMonths.length);
+          return (
+            <rect
+              key={`hit-board-${m.monthIndex}`}
+              x={xFor(i) - colW / 2}
+              y={pad.top}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hoveredBase && hoveredDown && hoveredUp && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-60 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > baseMonths.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > baseMonths.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
+            <span className="font-semibold text-slate-900">
+              M{hoveredBase.monthIndex} · {hoveredBase.dateLabel}
+            </span>
+          </div>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="font-sans text-green-700">Upside Cash</span>
+              <span className="font-semibold text-green-700">{formatCurrency(hoveredUp.endingCash)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-teal-800">Base Cash</span>
+              <span className="font-semibold text-slate-900">{formatCurrency(hoveredBase.endingCash)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-amber-700">Downside Cash</span>
+              <span className="font-semibold text-amber-700">{formatCurrency(hoveredDown.endingCash)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+

@@ -100,6 +100,8 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       expansionRatePct: 1.5,
       monthlyChurnPct: 2.8,
       grossMarginPct: 82,
+      annualPrepaySharePct: 20,
+      annualDiscountPct: 10,
       baseMonthlyOpex: 10500,
       variableOpexPerHead: 450,
       monthlyMarketingSpend: 9500,
@@ -138,6 +140,8 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       expansionRatePct: 2.2,
       monthlyChurnPct: 3.4,
       grossMarginPct: 80,
+      annualPrepaySharePct: 25,
+      annualDiscountPct: 10,
       baseMonthlyOpex: 18000,
       variableOpexPerHead: 600,
       monthlyMarketingSpend: 24000,
@@ -216,6 +220,8 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       expansionRatePct: 1.8,
       monthlyChurnPct: 2.0,
       grossMarginPct: 85,
+      annualPrepaySharePct: 30,
+      annualDiscountPct: 10,
       baseMonthlyOpex: 6500,
       variableOpexPerHead: 350,
       monthlyMarketingSpend: 4500,
@@ -295,6 +301,8 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       expansionRatePct: 0.8,
       monthlyChurnPct: 5.2,
       grossMarginPct: 78,
+      annualPrepaySharePct: 10,
+      annualDiscountPct: 12,
       baseMonthlyOpex: 12000,
       variableOpexPerHead: 500,
       monthlyMarketingSpend: 11000,
@@ -349,6 +357,10 @@ export function normalizeModelInputs(raw: Partial<ModelInputs>): ModelInputs {
     ...raw,
     annualGrowthDecayPct:
       typeof raw.annualGrowthDecayPct === 'number' ? raw.annualGrowthDecayPct : 1.5,
+    annualPrepaySharePct:
+      typeof raw.annualPrepaySharePct === 'number' ? raw.annualPrepaySharePct : 20,
+    annualDiscountPct:
+      typeof raw.annualDiscountPct === 'number' ? raw.annualDiscountPct : 10,
     variableOpexPerHead:
       typeof raw.variableOpexPerHead === 'number' ? raw.variableOpexPerHead : 450,
     gtmLinkEnabled:
@@ -376,6 +388,21 @@ function simulateMonths(
   const result: MonthlyProjection[] = [];
   const burdenMultiplier = 1 + inputs.payrollBurdenPct / 100;
   const rampMonths = Math.max(1, Math.round(inputs.gtmRampMonths || 3));
+
+  const annualShare = Math.min(1, Math.max(0, (inputs.annualPrepaySharePct || 0) / 100));
+  const annualDiscount = Math.min(0.5, Math.max(0, (inputs.annualDiscountPct || 0) / 100));
+  const annualSurvival12m = Math.pow(
+    Math.max(0, 1 - inputs.monthlyChurnPct / 100),
+    12
+  );
+  // Seed staggered existing annual contract renewals across months 1..12
+  const annualRenewalQueue = new Array<number>(totalMonths + 24).fill(0);
+  if (annualShare > 0 && inputs.startingMrr > 0) {
+    const monthlyExistingRenewal = (inputs.startingMrr * annualShare) / 12;
+    for (let k = 1; k <= 12; k++) {
+      annualRenewalQueue[k] = monthlyExistingRenewal;
+    }
+  }
 
   for (let m = 1; m <= totalMonths; m++) {
     const prev = result[m - 2];
@@ -453,7 +480,20 @@ function simulateMonths(
         : formulaTotalOpex;
 
     const totalExpenses = cogs + totalOpex;
-    const netBurn = totalOpex - grossProfit; // Positive = burning cash; negative = profit
+    const netBurn = totalOpex - grossProfit; // Operating accrual net burn
+
+    // Annual upfront vs monthly billing cash timing
+    const monthlyCollected = endingMrr * (1 - annualShare);
+    const newAnnualMrr = (newMrr + expansionMrr) * annualShare;
+    const renewingAnnualMrr = annualRenewalQueue[m] || 0;
+    const annualBilledMrr = newAnnualMrr + renewingAnnualMrr;
+    const annualUpfrontCash = annualBilledMrr * 12 * (1 - annualDiscount);
+    if (annualBilledMrr > 0 && m + 12 < annualRenewalQueue.length) {
+      annualRenewalQueue[m + 12] += annualBilledMrr * annualSurvival12m;
+    }
+    const cashCollected = monthlyCollected + annualUpfrontCash;
+    const workingCapitalBoost = cashCollected - endingMrr;
+    const netCashBurn = totalExpenses - cashCollected;
 
     // Aggregate enabled cash events for month m
     const eventsThisMonth = inputs.cashEvents.filter((e) => e.enabled && e.month === m);
@@ -467,7 +507,7 @@ function simulateMonths(
     }
 
     const startingCash = m === 1 ? inputs.startingCash : prev.endingCash;
-    const netCashFlow = -netBurn + capitalInjection;
+    const netCashFlow = -netCashBurn + capitalInjection;
     const formulaEndingCash = startingCash + netCashFlow;
 
     const endingCash =
@@ -501,6 +541,8 @@ function simulateMonths(
       endingMrr,
       baselineEndingMrr: formulaEndingMrr,
       arr,
+      cashCollected,
+      workingCapitalBoost,
       grossProfit,
       cogs,
       activeHeadcount,
@@ -511,6 +553,7 @@ function simulateMonths(
       totalOpex,
       totalExpenses,
       netBurn,
+      netCashBurn,
       capitalInjection,
       eventsThisMonth,
       netCashFlow: endingCash - startingCash,
@@ -786,6 +829,62 @@ export function buildSensitivityMatrix(
   return { growthAxis, churnAxis, grid };
 }
 
+export interface BoardCaseResult {
+  key: 'downside' | 'base' | 'upside';
+  label: string;
+  description: string;
+  inputs: ModelInputs;
+  summary: ModelSummary;
+}
+
+export function buildBoardComparison(baseInputs: ModelInputs): {
+  downside: BoardCaseResult;
+  base: BoardCaseResult;
+  upside: BoardCaseResult;
+} {
+  const downsideInputs: ModelInputs = {
+    ...baseInputs,
+    scenarioName: `${baseInputs.scenarioName} (Downside)`,
+    mrrGrowthRatePct: Math.max(0, Number((baseInputs.mrrGrowthRatePct - 3.0).toFixed(1))),
+    monthlyChurnPct: Number((baseInputs.monthlyChurnPct + 1.5).toFixed(1)),
+    expansionRatePct: Math.max(0, Number((baseInputs.expansionRatePct - 0.5).toFixed(1))),
+    annualPrepaySharePct: Math.max(0, baseInputs.annualPrepaySharePct - 10),
+  };
+
+  const upsideInputs: ModelInputs = {
+    ...baseInputs,
+    scenarioName: `${baseInputs.scenarioName} (Upside)`,
+    mrrGrowthRatePct: Number((baseInputs.mrrGrowthRatePct + 3.0).toFixed(1)),
+    monthlyChurnPct: Math.max(0, Number((baseInputs.monthlyChurnPct - 0.8).toFixed(1))),
+    expansionRatePct: Number((baseInputs.expansionRatePct + 0.6).toFixed(1)),
+    annualPrepaySharePct: Math.min(80, baseInputs.annualPrepaySharePct + 10),
+  };
+
+  return {
+    downside: {
+      key: 'downside',
+      label: 'Downside Case',
+      description: '-3.0% growth · +1.5% churn · -10% annual prepay',
+      inputs: downsideInputs,
+      summary: runFinancialModel(downsideInputs),
+    },
+    base: {
+      key: 'base',
+      label: 'Base Plan (Current)',
+      description: 'Current active assumptions & actuals',
+      inputs: baseInputs,
+      summary: runFinancialModel(baseInputs),
+    },
+    upside: {
+      key: 'upside',
+      label: 'Upside Case',
+      description: '+3.0% growth · -0.8% churn · +10% annual prepay',
+      inputs: upsideInputs,
+      summary: runFinancialModel(upsideInputs),
+    },
+  };
+}
+
 export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): string {
   const headers = [
     'Month #',
@@ -799,12 +898,15 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
     'Churned MRR',
     'Ending MRR',
     'ARR',
+    'Cash Collected',
+    'Prepay Timing Delta',
     'Gross Profit',
     'Payroll Cost',
     'Fixed + Var OpEx',
     'Marketing Spend',
     'Total OpEx',
-    'Net Burn',
+    'Operating Net Burn',
+    'Cash Net Burn',
     'Capital Events',
     'Starting Cash',
     'Ending Cash',
@@ -822,17 +924,20 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
     m.churnedMrr.toFixed(0),
     m.endingMrr.toFixed(0),
     m.arr.toFixed(0),
+    m.cashCollected.toFixed(0),
+    m.workingCapitalBoost.toFixed(0),
     m.grossProfit.toFixed(0),
     m.payrollCost.toFixed(0),
     (m.fixedOpex + m.variableOpex).toFixed(0),
     m.marketingSpend.toFixed(0),
     m.totalOpex.toFixed(0),
     m.netBurn.toFixed(0),
+    m.netCashBurn.toFixed(0),
     m.capitalInjection.toFixed(0),
     m.startingCash.toFixed(0),
     m.endingCash.toFixed(0),
   ]);
 
-  const metaComment = `# Scenario: ${inputs.scenarioName} | Starting Cash: $${inputs.startingCash} | Organic Growth: ${inputs.mrrGrowthRatePct}% | Churn: ${inputs.monthlyChurnPct}% | GTM Linked: ${inputs.gtmLinkEnabled}`;
+  const metaComment = `# Scenario: ${inputs.scenarioName} | Starting Cash: $${inputs.startingCash} | Organic Growth: ${inputs.mrrGrowthRatePct}% | Churn: ${inputs.monthlyChurnPct}% | Annual Prepay: ${inputs.annualPrepaySharePct}%`;
   return [metaComment, headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }

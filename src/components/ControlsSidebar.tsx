@@ -441,6 +441,34 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
             onChange={(v) => onChange({ gtmRampMonths: Math.max(1, Math.round(v)) })}
           />
         )}
+
+        <div className="border-t border-slate-100 pt-3 space-y-4">
+          <SliderField
+            id="annualPrepaySharePct"
+            label="Annual Prepay Contract Share"
+            value={inputs.annualPrepaySharePct}
+            min={0}
+            max={80}
+            step={5}
+            unit="percent"
+            hint="Collects 12 mo upfront cash on annual contracts while MRR recognizes evenly"
+            onChange={(v) => onChange({ annualPrepaySharePct: Math.min(100, Math.max(0, v)) })}
+          />
+
+          {inputs.annualPrepaySharePct > 0 && (
+            <SliderField
+              id="annualDiscountPct"
+              label="Annual Prepay Discount"
+              value={inputs.annualDiscountPct}
+              min={0}
+              max={25}
+              step={1}
+              unit="percent"
+              hint="Price discount granted for 12-month upfront cash billing"
+              onChange={(v) => onChange({ annualDiscountPct: Math.min(50, Math.max(0, v)) })}
+            />
+          )}
+        </div>
       </div>
 
       {/* Section 4: Operating Expenses */}

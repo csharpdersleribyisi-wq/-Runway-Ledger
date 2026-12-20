@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
+  Check,
   CheckCircle2,
   Download,
+  Link2,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   ModelInputs,
@@ -19,6 +22,11 @@ import {
   normalizeModelInputs,
   runFinancialModel,
 } from './lib/financialModel';
+import {
+  buildShareUrl,
+  clearScenarioParamFromUrl,
+  readScenarioFromUrl,
+} from './lib/urlShare';
 import { formatCurrency } from './lib/formatters';
 import {
   BurnAndRevenueChart,
@@ -29,25 +37,30 @@ import { ControlsSidebar } from './components/ControlsSidebar';
 import { HiringPlan } from './components/HiringPlan';
 import { UnitEconomicsPanel } from './components/UnitEconomicsPanel';
 import { MonthlyLedger } from './components/MonthlyLedger';
+import { BoardView } from './components/BoardView';
 
-type WorkspaceTab = 'projections' | 'hiring' | 'unit-economics' | 'ledger';
+type WorkspaceTab = 'projections' | 'hiring' | 'unit-economics' | 'ledger' | 'board';
 
 const STORAGE_CURRENT_KEY = 'runway_ledger_current_v1';
 const STORAGE_SAVED_KEY = 'runway_ledger_saved_v1';
 
-function loadInitialInputs(): ModelInputs {
+function loadInitialBootState(): { inputs: ModelInputs; fromShareLink: boolean } {
+  const shared = readScenarioFromUrl();
+  if (shared) {
+    return { inputs: shared, fromShareLink: true };
+  }
   try {
     const raw = localStorage.getItem(STORAGE_CURRENT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ModelInputs>;
       if (parsed && typeof parsed.startingCash === 'number' && Array.isArray(parsed.hires)) {
-        return normalizeModelInputs(parsed);
+        return { inputs: normalizeModelInputs(parsed), fromShareLink: false };
       }
     }
   } catch {
     // Fall back to default preset
   }
-  return structuredClone(SCENARIO_PRESETS[0].inputs);
+  return { inputs: structuredClone(SCENARIO_PRESETS[0].inputs), fromShareLink: false };
 }
 
 function loadSavedScenarios(): SavedScenario[] {
@@ -69,7 +82,11 @@ function loadSavedScenarios(): SavedScenario[] {
 }
 
 export default function App() {
-  const [inputs, setInputs] = useState<ModelInputs>(() => loadInitialInputs());
+  const [bootState] = useState(() => loadInitialBootState());
+  const [inputs, setInputs] = useState<ModelInputs>(bootState.inputs);
+  const [loadedFromShareLink, setLoadedFromShareLink] = useState<boolean>(
+    bootState.fromShareLink
+  );
   const [savedScenarios, setSavedScenarios] = useState<SavedScenario[]>(() =>
     loadSavedScenarios()
   );
@@ -77,6 +94,7 @@ export default function App() {
   const [burnChartMode, setBurnChartMode] = useState<'breakdown' | 'net-burn'>('breakdown');
   const [compareId, setCompareId] = useState<string>('none');
   const [showMobileControls, setShowMobileControls] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Inline scenario snapshot saver (no window.prompt)
   const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
@@ -199,6 +217,22 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const handleCopyShareLink = async () => {
+    const url = buildShareUrl(inputs);
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Fallback: update browser URL bar cleanly if clipboard API is restricted
+      try {
+        window.history.replaceState({}, '', url);
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+    setShareCopied(true);
+    window.setTimeout(() => setShareCopied(false), 2200);
+  };
+
   const month1 = summary.months[0];
   const ue = summary.unitEconomics;
 
@@ -233,7 +267,7 @@ export default function App() {
             Runway Ledger
           </a>
 
-          {/* Zone 2: 4 clean single-line nav links */}
+          {/* Zone 2: 5 clean single-line nav links */}
           <nav
             aria-label="Primary workspace views"
             className="hidden md:flex items-center gap-7 text-sm font-medium"
@@ -244,6 +278,7 @@ export default function App() {
                 { id: 'hiring', label: 'Hiring Plan' },
                 { id: 'unit-economics', label: 'Unit Economics' },
                 { id: 'ledger', label: 'Monthly Ledger' },
+                { id: 'board', label: 'Board View' },
               ] as const
             ).map((item) => {
               const active = activeTab === item.id;
@@ -283,9 +318,36 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-6 space-y-6">
+        {loadedFromShareLink && (
+          <div
+            data-print-hide="true"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50/70 px-4 py-2.5 text-xs text-teal-950"
+          >
+            <span>
+              Loaded shared scenario{' '}
+              <strong className="font-semibold">{inputs.scenarioName}</strong> from URL link. Save a
+              snapshot to keep a named copy in your browser.
+            </span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  clearScenarioParamFromUrl();
+                  setLoadedFromShareLink(false);
+                }}
+                className="inline-flex items-center gap-1 font-medium text-teal-800 hover:text-teal-950 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Dismiss</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Workspace Toolbar: Scenarios, Horizon, Compare, Save */}
         <section
           aria-label="Scenario toolbar"
+          data-print-hide="true"
           className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4"
         >
           <div className="flex flex-wrap items-center gap-3">
@@ -382,6 +444,7 @@ export default function App() {
                   { id: 'hiring', label: 'Hiring' },
                   { id: 'unit-economics', label: 'Unit Econ' },
                   { id: 'ledger', label: 'Ledger' },
+                  { id: 'board', label: 'Board' },
                 ] as const
               ).map((t) => (
                 <button
@@ -404,6 +467,24 @@ export default function App() {
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>{showMobileControls ? 'Hide Inputs' : 'Model Inputs'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {shareCopied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-green-600" />
+                  <span className="text-green-700">Copied!</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>Share Link</span>
+                </>
+              )}
             </button>
 
             {isSavingSnapshot ? (
@@ -457,7 +538,7 @@ export default function App() {
 
         {/* Saved Scenarios Quick Strip (only shown if user saved custom scenarios) */}
         {savedScenarios.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <div data-print-hide="true" className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <span className="font-medium text-slate-500">Saved snapshots:</span>
             {savedScenarios.map((s) => (
               <div key={s.id} className="inline-flex items-center gap-1.5">
@@ -487,6 +568,7 @@ export default function App() {
         {/* Headline 4-Column KPI Strip */}
         <section
           aria-label="Key runway and unit economics summary"
+          data-print-hide={activeTab === 'board' ? 'true' : undefined}
           className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
         >
           {/* KPI 1: Runway & Zero-Cash Date */}
@@ -816,6 +898,15 @@ export default function App() {
                 mrrVarianceVsPlan={summary.mrrVarianceVsPlan}
                 onUpdateOverride={handleUpdateOverride}
                 onClearAllOverrides={handleClearAllOverrides}
+              />
+            )}
+
+            {activeTab === 'board' && (
+              <BoardView
+                inputs={inputs}
+                summary={summary}
+                onCopyShareLink={handleCopyShareLink}
+                shareCopied={shareCopied}
               />
             )}
           </div>

@@ -43,6 +43,8 @@ export interface ModelInputs {
   expansionRatePct: number; // Existing customer expansion % per month
   monthlyChurnPct: number; // Revenue churn % per month
   grossMarginPct: number; // %
+  annualPrepaySharePct: number; // % of customers paying 12 months upfront annually
+  annualDiscountPct: number; // % discount offered on annual upfront contracts
   baseMonthlyOpex: number; // Non-payroll fixed costs (infra, SaaS, legal)
   variableOpexPerHead: number; // Per-employee monthly seats/tooling/laptops
   monthlyMarketingSpend: number; // S&M spend
@@ -76,6 +78,8 @@ export interface MonthlyProjection {
   endingMrr: number;
   baselineEndingMrr: number;
   arr: number;
+  cashCollected: number; // Actual cash collected (reflecting annual prepay vs monthly billing)
+  workingCapitalBoost: number; // cashCollected - endingMrr
   grossProfit: number;
   cogs: number;
   activeHeadcount: number;
@@ -85,7 +89,8 @@ export interface MonthlyProjection {
   marketingSpend: number;
   totalOpex: number;
   totalExpenses: number; // cogs + totalOpex
-  netBurn: number; // totalOpex - grossProfit (positive = burning cash, negative = profitable)
+  netBurn: number; // Operating net burn: totalOpex - grossProfit
+  netCashBurn: number; // Cash-basis net burn after annual prepay timing
   capitalInjection: number; // Net of raises, one-off inflows, and one-off outflows
   eventsThisMonth: CashEvent[];
   netCashFlow: number; // -netBurn + capitalInjection
