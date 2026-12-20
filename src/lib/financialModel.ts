@@ -705,22 +705,62 @@ export interface SensitivityCell {
   growthPct: number;
   churnPct: number;
   runwayMonths: number | null;
+  zeroCashDateLabel: string | null;
+  zeroCashMonthIndex: number | null;
   breakEvenMonthIndex: number | null;
+  breakEvenDateLabel: string | null;
+  lowestCash: number;
+  endingArrAtHorizon: number;
   isCurrent: boolean;
 }
 
-export function buildSensitivityMatrix(inputs: ModelInputs): {
-  growthDeltas: number[];
-  churnDeltas: number[];
+function buildDistinctAxis(current: number, step: number): number[] {
+  const cleanCurrent = Math.max(0, Number(current.toFixed(2)));
+  const raw = [-2, -1, 0, 1, 2].map((mult) =>
+    Number((cleanCurrent + mult * step).toFixed(2))
+  );
+  // If any value dipped below 0, shift the entire 5-point window up to start at 0
+  // while ensuring cleanCurrent remains explicitly present.
+  if (raw[0] < 0) {
+    const shifted = [0, 1, 2, 3, 4].map((idx) =>
+      Number((idx * step).toFixed(2))
+    );
+    if (!shifted.some((v) => Math.abs(v - cleanCurrent) < 0.001)) {
+      // Replace nearest neighbor with cleanCurrent so the active value is always in the grid
+      let nearestIdx = 0;
+      let bestDist = Infinity;
+      shifted.forEach((v, idx) => {
+        const d = Math.abs(v - cleanCurrent);
+        if (d < bestDist) {
+          bestDist = d;
+          nearestIdx = idx;
+        }
+      });
+      shifted[nearestIdx] = cleanCurrent;
+      shifted.sort((a, b) => a - b);
+    }
+    return shifted;
+  }
+  return raw;
+}
+
+export function buildSensitivityMatrix(
+  inputs: ModelInputs,
+  growthStep = 2.5,
+  churnStep = 1.0
+): {
+  growthAxis: number[];
+  churnAxis: number[];
   grid: SensitivityCell[][];
 } {
-  const growthDeltas = [-3, -1.5, 0, 1.5, 3];
-  const churnDeltas = [-1.5, -0.75, 0, 0.75, 1.5];
+  const growthAxis = buildDistinctAxis(inputs.mrrGrowthRatePct, growthStep);
+  const churnAxis = buildDistinctAxis(inputs.monthlyChurnPct, churnStep);
 
-  const grid = churnDeltas.map((cd) => {
-    const churnPct = Math.max(0, Number((inputs.monthlyChurnPct + cd).toFixed(2)));
-    return growthDeltas.map((gd) => {
-      const growthPct = Math.max(0, Number((inputs.mrrGrowthRatePct + gd).toFixed(2)));
+  const currentGrowth = Number(inputs.mrrGrowthRatePct.toFixed(2));
+  const currentChurn = Number(inputs.monthlyChurnPct.toFixed(2));
+
+  const grid = churnAxis.map((churnPct) =>
+    growthAxis.map((growthPct) => {
       const sim = runFinancialModel({
         ...inputs,
         mrrGrowthRatePct: growthPct,
@@ -730,13 +770,20 @@ export function buildSensitivityMatrix(inputs: ModelInputs): {
         growthPct,
         churnPct,
         runwayMonths: sim.runwayMonths,
+        zeroCashDateLabel: sim.zeroCashDateLabel,
+        zeroCashMonthIndex: sim.zeroCashMonthIndex,
         breakEvenMonthIndex: sim.breakEvenMonthIndex,
-        isCurrent: cd === 0 && gd === 0,
+        breakEvenDateLabel: sim.breakEvenDateLabel,
+        lowestCash: sim.lowestCash,
+        endingArrAtHorizon: sim.endingArrAtHorizon,
+        isCurrent:
+          Math.abs(churnPct - currentChurn) < 0.001 &&
+          Math.abs(growthPct - currentGrowth) < 0.001,
       };
-    });
-  });
+    })
+  );
 
-  return { growthDeltas, churnDeltas, grid };
+  return { growthAxis, churnAxis, grid };
 }
 
 export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): string {
