@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileText, Link2, Plus, Printer, RotateCcw } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Link2,
+  Plus,
+  Presentation,
+  Printer,
+  RotateCcw,
+} from 'lucide-react';
 import { BoardStressConfig, CashEvent, ModelInputs, ModelSummary, SavedScenario } from '../types/model';
 import {
   DEFAULT_BOARD_STRESS,
@@ -12,6 +22,7 @@ import {
 import { formatCurrency, formatMonthYear, formatSignedCurrency } from '../lib/formatters';
 import { BoardCasesChart, CashWaterfallChart } from './Charts';
 import { ScenarioSandboxPanel } from './ScenarioSandboxPanel';
+import { BoardSlideDeckModal } from './BoardSlideDeckModal';
 
 interface BoardViewProps {
   inputs: ModelInputs;
@@ -72,6 +83,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const [customExitM, setCustomExitM] = useState<number>(150);
   const [showUpdateMemo, setShowUpdateMemo] = useState<boolean>(false);
   const [memoCopied, setMemoCopied] = useState<boolean>(false);
+  const [showSlideDeck, setShowSlideDeck] = useState<boolean>(false);
 
   const exitWaterfall = useMemo(
     () => buildExitWaterfall(summary, customExitM > 0 ? customExitM * 1000000 : undefined),
@@ -161,6 +173,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const activeHires = inputs.hires.filter((h) => h.enabled && h.count > 0);
   const totalHeadcountPlanned = activeHires.reduce((sum, h) => sum + h.count, 0);
 
+  const horizonMonth = summary.months[summary.months.length - 1] || summary.months[0];
+  const totalBadDebtHorizon = summary.months.reduce((acc, m) => acc + (m.badDebtExpense || 0), 0);
+  const horizonNetWorkingCapital =
+    horizonMonth.endingCash +
+    (horizonMonth.accountsReceivable || 0) -
+    (horizonMonth.accountsPayable || 0);
+
   const month12Base = base.summary.months[Math.min(11, base.summary.months.length - 1)];
   const month12Down = downside.summary.months[Math.min(11, downside.summary.months.length - 1)];
   const month12Up = upside.summary.months[Math.min(11, upside.summary.months.length - 1)];
@@ -225,6 +244,14 @@ export const BoardView: React.FC<BoardViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2" data-print-hide="true">
+            <button
+              type="button"
+              onClick={() => setShowSlideDeck(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            >
+              <Presentation className="h-3.5 w-3.5 text-teal-700" />
+              <span>Present Board Deck</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowUpdateMemo((v) => !v)}
@@ -1103,6 +1130,77 @@ export const BoardView: React.FC<BoardViewProps> = ({
         />
       </section>
 
+      {/* Working Capital & Balance Sheet Health */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Working Capital & Collections Realism (Month {inputs.horizonMonths})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Invoiced customer collections ({inputs.dsoDays}d DSO), vendor terms ({inputs.dpoDays}d DPO), and unearned deferred revenue.
+            </p>
+          </div>
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
+            {inputs.dsoDays}d DSO · {inputs.dpoDays}d DPO · {inputs.delinquencyRatePct}% Delinquency
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Ending Cash</span>
+            <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+              {formatCurrency(horizonMonth.endingCash, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">Bank liquid reserves</p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Accounts Receivable</span>
+            <div className="font-mono text-sm font-bold text-sky-700 tabular-nums">
+              {formatCurrency(horizonMonth.accountsReceivable || 0, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">{inputs.dsoDays}d collection delay</p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Accounts Payable</span>
+            <div className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+              {formatCurrency(horizonMonth.accountsPayable || 0, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">{inputs.dpoDays}d vendor terms</p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Net Working Capital</span>
+            <div
+              className={`font-mono text-sm font-bold tabular-nums ${
+                horizonNetWorkingCapital >= 0 ? 'text-teal-700' : 'text-red-600'
+              }`}
+            >
+              {formatCurrency(horizonNetWorkingCapital, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">Cash + AR - AP</p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Deferred Revenue</span>
+            <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+              {formatCurrency(horizonMonth.deferredRevenue || 0, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">12m upfront prepay</p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 space-y-0.5">
+            <span className="text-[11px] text-slate-500">Bad Debt Loss</span>
+            <div className="font-mono text-sm font-bold text-red-600 tabular-nums">
+              -{formatCurrency(totalBadDebtHorizon, true)}
+            </div>
+            <p className="text-[10px] text-slate-400">Write-offs over horizon</p>
+          </div>
+        </div>
+      </section>
+
       {/* Planned Capital Events & Hiring Summary */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-xl p-6">
@@ -1197,6 +1295,15 @@ export const BoardView: React.FC<BoardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Interactive Full-Screen Board Slide Deck */}
+      <BoardSlideDeckModal
+        isOpen={showSlideDeck}
+        onClose={() => setShowSlideDeck(false)}
+        inputs={inputs}
+        summary={summary}
+        survivalProbabilityPct={survivalProbabilityPct}
+      />
     </div>
   );
 };

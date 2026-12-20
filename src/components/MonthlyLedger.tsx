@@ -61,6 +61,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
   const [filter, setFilter] = useState<LedgerFilter>('all');
   const [showImportDrawer, setShowImportDrawer] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showWorkingCapitalCols, setShowWorkingCapitalCols] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [calibrateForecast, setCalibrateForecast] = useState(false);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
@@ -221,6 +222,17 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
             <span>API Sync (QuickBooks/Xero)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowWorkingCapitalCols((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+              showWorkingCapitalCols
+                ? 'border-teal-700 bg-teal-50 text-teal-900 font-semibold'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span>{showWorkingCapitalCols ? 'Hide AR/AP' : 'Show AR/AP'}</span>
           </button>
           {overrideCount > 0 && (
             <button
@@ -531,6 +543,12 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                 <th className="py-2.5 px-2">Churn</th>
                 <th className="py-2.5 px-2">Ending MRR (Edit)</th>
                 <th className="py-2.5 px-2">Cash Collected</th>
+                {showWorkingCapitalCols && (
+                  <>
+                    <th className="py-2.5 px-2 text-sky-800">AR ({inputs.dsoDays}d)</th>
+                    <th className="py-2.5 px-2 text-amber-800">AP ({inputs.dpoDays}d)</th>
+                  </>
+                )}
                 <th className="py-2.5 px-2">Total OpEx (Edit)</th>
                 <th className="py-2.5 px-2">Net Cash Flow</th>
                 <th className="py-2.5 px-2">Ending Cash (Edit)</th>
@@ -645,6 +663,17 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
                     <td className="py-2 px-2 text-slate-700" title={`Prepay timing delta: ${formatSignedCurrency(m.workingCapitalBoost)}`}>
                       <span>{formatCurrency(m.cashCollected)}</span>
                     </td>
+
+                    {showWorkingCapitalCols && (
+                      <>
+                        <td className="py-2 px-2 text-sky-800 font-medium">
+                          {formatCurrency(m.accountsReceivable || 0)}
+                        </td>
+                        <td className="py-2 px-2 text-amber-800 font-medium">
+                          {formatCurrency(m.accountsPayable || 0)}
+                        </td>
+                      </>
+                    )}
 
                     {/* Inline Editable Total OpEx */}
                     <td

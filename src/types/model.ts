@@ -97,6 +97,9 @@ export interface ModelInputs {
   usageBillingEnabled: boolean; // Enable metered usage-based billing / overage revenue
   usageShareOfMrrPct: number; // % of recurring MRR driven by metered consumption
   usageGrowthRatePct: number; // Monthly growth rate (%) of usage-based overage
+  dsoDays: number; // Days Sales Outstanding for invoice collections (e.g. 30 days)
+  delinquencyRatePct: number; // Uncollectible invoice / bad debt loss rate (%)
+  dpoDays: number; // Days Payable Outstanding for vendor OpEx payment lag (e.g. 20 days)
   boardStress: BoardStressConfig;
   cashEvents: CashEvent[];
   monthOverrides: Record<number, MonthOverride>;
@@ -130,6 +133,12 @@ export interface MonthlyProjection {
   arr: number;
   cashCollected: number; // Actual cash collected (reflecting annual prepay vs monthly billing)
   workingCapitalBoost: number; // cashCollected - endingMrr
+  accountsReceivable: number; // Ending AR from DSO collection lag
+  accountsPayable: number; // Ending AP from vendor DPO payment lag
+  deferredRevenue: number; // Ending unearned prepaid revenue from annual upfront contracts
+  badDebtExpense: number; // Monthly invoice delinquency loss
+  magicNumber: number | null; // Net New ARR booked annualized / Trailing Quarter S&M spend
+  arrPerEmployee: number; // Run-rate ARR / active headcount
   grossProfit: number;
   cogs: number;
   activeHeadcount: number;
@@ -177,6 +186,8 @@ export interface UnitEconomics {
   netDollarRetention12mPct: number;
   burnMultipleYear1: number | null;
   ruleOf40Year1Pct: number;
+  magicNumberYear1: number | null;
+  arrPerEmployeeYear1: number;
   impliedBlendedCac: number | null;
   startingCustomers: number;
   horizonEndCustomers: number;

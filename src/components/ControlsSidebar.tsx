@@ -1124,6 +1124,52 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
           )}
         </div>
       </div>
+
+      {/* Section 5: Working Capital & Invoicing Realism */}
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-900">Working Capital & Collections</h2>
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
+            {inputs.dsoDays}d DSO · {inputs.dpoDays}d DPO
+          </span>
+        </div>
+
+        <SliderField
+          id="dsoDays"
+          label="Days Sales Outstanding (DSO)"
+          value={inputs.dsoDays}
+          min={0}
+          max={90}
+          step={5}
+          unit="number"
+          hint="Customer invoice collection delay (cash lags recognized MRR)"
+          onChange={(v) => onChange({ dsoDays: Math.min(90, Math.max(0, Math.round(v))) })}
+        />
+
+        <SliderField
+          id="delinquencyRatePct"
+          label="Invoice Delinquency / Bad Debt"
+          value={inputs.delinquencyRatePct}
+          min={0}
+          max={10}
+          step={0.5}
+          unit="percent"
+          hint="Uncollectible invoices & payment default loss deduction"
+          onChange={(v) => onChange({ delinquencyRatePct: Math.min(10, Math.max(0, v)) })}
+        />
+
+        <SliderField
+          id="dpoDays"
+          label="Days Payable Outstanding (DPO)"
+          value={inputs.dpoDays}
+          min={0}
+          max={60}
+          step={5}
+          unit="number"
+          hint="Vendor payment terms delay on non-payroll operating expenses"
+          onChange={(v) => onChange({ dpoDays: Math.min(60, Math.max(0, Math.round(v))) })}
+        />
+      </div>
     </aside>
   );
 };

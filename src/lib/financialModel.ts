@@ -168,6 +168,9 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       usageBillingEnabled: false,
       usageShareOfMrrPct: 20,
       usageGrowthRatePct: 3,
+      dsoDays: 30,
+      delinquencyRatePct: 1.5,
+      dpoDays: 20,
       boardStress: { ...DEFAULT_BOARD_STRESS },
       cashEvents: [
         {
@@ -602,6 +605,14 @@ export function normalizeModelInputs(raw: Partial<ModelInputs>): ModelInputs {
       typeof raw.usageGrowthRatePct === 'number'
         ? Math.min(20, Math.max(0, raw.usageGrowthRatePct))
         : 3,
+    dsoDays:
+      typeof raw.dsoDays === 'number' ? Math.min(90, Math.max(0, raw.dsoDays)) : 30,
+    delinquencyRatePct:
+      typeof raw.delinquencyRatePct === 'number'
+        ? Math.min(10, Math.max(0, raw.delinquencyRatePct))
+        : 1.5,
+    dpoDays:
+      typeof raw.dpoDays === 'number' ? Math.min(60, Math.max(0, raw.dpoDays)) : 20,
     boardStress,
     cashEvents,
     monthOverrides:
@@ -673,6 +684,12 @@ function simulateMonths(
         monthlyExistingRenewal *
         Math.pow(Math.max(0, 1 - inputs.monthlyChurnPct / 100), k - 1);
     }
+  }
+
+  const deferredRevTranches: Array<{ remainingMonths: number; monthlyAmt: number }> = [];
+  if (annualShare > 0 && inputs.startingMrr > 0) {
+    const initAnnualAmt = inputs.startingMrr * annualShare * 12 * (1 - annualDiscount);
+    deferredRevTranches.push({ remainingMonths: 6, monthlyAmt: initAnnualAmt / 12 });
   }
 
   let currentOwnershipPct = Math.min(
@@ -912,8 +929,22 @@ function simulateMonths(
     const totalExpenses = cogs + totalOpex;
     const netBurn = totalOpex - grossProfit;
 
-    // Annual upfront vs monthly billing cash timing
-    const monthlyCollected = endingMrr * (1 - annualShare);
+    // Working Capital: Days Sales Outstanding (DSO) & Bad Debt Delinquency
+    const dsoDays = Math.min(90, Math.max(0, inputs.dsoDays ?? 30));
+    const delinquencyRate = Math.min(0.2, Math.max(0, (inputs.delinquencyRatePct ?? 1.5) / 100));
+    const dpoDays = Math.min(60, Math.max(0, inputs.dpoDays ?? 20));
+
+    const monthlyGrossBilled = endingMrr * (1 - annualShare);
+    const badDebtExpense = monthlyGrossBilled * delinquencyRate;
+    const monthlyNetBilled = Math.max(0, monthlyGrossBilled - badDebtExpense);
+    const dsoRatio = Math.min(1, dsoDays / 30);
+    const accountsReceivable = monthlyNetBilled * dsoRatio;
+    const prevAr = prev
+      ? prev.accountsReceivable
+      : inputs.startingMrr * (1 - annualShare) * (1 - delinquencyRate) * dsoRatio;
+    const monthlyCollectedCash = monthlyNetBilled + prevAr - accountsReceivable;
+
+    // Annual upfront billing & Deferred Revenue schedule
     const newAnnualMrr = (newMrr + expansionMrr) * annualShare;
     const renewingAnnualMrr = annualRenewalQueue[m] || 0;
     const annualBilledMrr = newAnnualMrr + renewingAnnualMrr;
@@ -921,9 +952,43 @@ function simulateMonths(
     if (annualBilledMrr > 0 && m + 12 < annualRenewalQueue.length) {
       annualRenewalQueue[m + 12] += annualBilledMrr * annualSurvival12m;
     }
-    const cashCollected = monthlyCollected + annualUpfrontCash;
+
+    if (annualUpfrontCash > 0) {
+      deferredRevTranches.push({ remainingMonths: 11, monthlyAmt: annualUpfrontCash / 12 });
+    }
+    const deferredRevenue = deferredRevTranches.reduce(
+      (sum, t) => sum + Math.max(0, t.remainingMonths) * t.monthlyAmt,
+      0
+    );
+    for (const t of deferredRevTranches) {
+      t.remainingMonths--;
+    }
+
+    // Working Capital: Accounts Payable & Vendor DPO lag
+    const nonPayrollOpex = fixedOpex + variableOpex + marketingSpend;
+    const dpoRatio = Math.min(1, dpoDays / 30);
+    const accountsPayable = nonPayrollOpex * dpoRatio;
+    const prevAp = prev ? prev.accountsPayable : nonPayrollOpex * dpoRatio;
+    const cashPaidNonPayroll = nonPayrollOpex + prevAp - accountsPayable;
+
+    const cashCollected = Math.max(0, monthlyCollectedCash + annualUpfrontCash);
     const workingCapitalBoost = cashCollected - endingMrr;
-    const netCashBurn = totalExpenses - cashCollected;
+    const cashExpenses = cogs + payrollCost + salesCommissionCost + cashPaidNonPayroll;
+    const netCashBurn = cashExpenses - cashCollected;
+
+    // Productivity & efficiency metrics
+    const arrPerEmployee = arr / Math.max(1, activeHeadcount);
+    const mrr3mPrior = m >= 4 && result[m - 4] ? result[m - 4].endingMrr : inputs.startingMrr;
+    const netNewArrQuarter = (endingMrr - mrr3mPrior) * 4;
+    const smQuarter =
+      marketingSpend +
+      salesCommissionCost +
+      (prev ? prev.marketingSpend + prev.salesCommissionCost : marketingSpend + salesCommissionCost) +
+      (m >= 3 && result[m - 3]
+        ? result[m - 3].marketingSpend + result[m - 3].salesCommissionCost
+        : marketingSpend + salesCommissionCost);
+    const magicNumber =
+      m >= 3 && smQuarter > 0 ? Number((netNewArrQuarter / smQuarter).toFixed(2)) : null;
 
     // Aggregate enabled cash events, SAFE conversions, venture debt drawdowns & service for month m
     const eventsThisMonth = inputs.cashEvents.filter((e) => e.enabled && e.month === m);
@@ -1096,6 +1161,12 @@ function simulateMonths(
       arr,
       cashCollected,
       workingCapitalBoost,
+      accountsReceivable,
+      accountsPayable,
+      deferredRevenue,
+      badDebtExpense,
+      magicNumber,
+      arrPerEmployee,
       grossProfit,
       cogs,
       activeHeadcount,
@@ -1370,6 +1441,16 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
       ? Math.round(inputs.startingMrr / inputs.arpu)
       : 0;
 
+  const year1SmSpend = year1.reduce(
+    (sum, r) => sum + r.marketingSpend + r.salesCommissionCost,
+    0
+  );
+  const magicNumberYear1 =
+    year1SmSpend > 0 ? Number((year1NetNewArr / year1SmSpend).toFixed(2)) : null;
+  const arrPerEmployeeYear1 = Math.round(
+    year1EndArr / Math.max(1, year1[year1.length - 1].activeHeadcount)
+  );
+
   const unitEconomics: UnitEconomics = {
     ltv,
     ltvIsCapped,
@@ -1381,6 +1462,8 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     netDollarRetention12mPct,
     burnMultipleYear1,
     ruleOf40Year1Pct,
+    magicNumberYear1,
+    arrPerEmployeeYear1,
     impliedBlendedCac,
     startingCustomers,
     horizonEndCustomers: lastHorizonMonth.customersEstimate,
@@ -1786,6 +1869,12 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
     'Cash Collected',
     'Prepay Timing Delta',
     'Gross Profit',
+    'Accounts Receivable',
+    'Accounts Payable',
+    'Deferred Revenue',
+    'Bad Debt Expense',
+    'Magic Number',
+    'ARR per Employee',
     'Payroll Cost',
     'Sales Commissions',
     'Fixed + Var OpEx',
@@ -1816,6 +1905,12 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
     m.cashCollected.toFixed(0),
     m.workingCapitalBoost.toFixed(0),
     m.grossProfit.toFixed(0),
+    m.accountsReceivable.toFixed(0),
+    m.accountsPayable.toFixed(0),
+    m.deferredRevenue.toFixed(0),
+    m.badDebtExpense.toFixed(0),
+    m.magicNumber !== null ? m.magicNumber.toFixed(2) : '—',
+    m.arrPerEmployee.toFixed(0),
     m.payrollCost.toFixed(0),
     m.salesCommissionCost.toFixed(0),
     (m.fixedOpex + m.variableOpex).toFixed(0),

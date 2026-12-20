@@ -48,8 +48,15 @@ import { HiringPlan } from './components/HiringPlan';
 import { UnitEconomicsPanel } from './components/UnitEconomicsPanel';
 import { MonthlyLedger } from './components/MonthlyLedger';
 import { BoardView } from './components/BoardView';
+import { WorkingCapitalPanel } from './components/WorkingCapitalPanel';
 
-type WorkspaceTab = 'projections' | 'hiring' | 'unit-economics' | 'ledger' | 'board';
+type WorkspaceTab =
+  | 'projections'
+  | 'hiring'
+  | 'unit-economics'
+  | 'working-capital'
+  | 'ledger'
+  | 'board';
 
 const STORAGE_CURRENT_KEY = 'runway_ledger_current_v1';
 const STORAGE_SAVED_KEY = 'runway_ledger_saved_v1';
@@ -419,6 +426,7 @@ export default function App() {
                 { id: 'projections', label: 'Projections' },
                 { id: 'hiring', label: 'Hiring Plan' },
                 { id: 'unit-economics', label: 'Unit Economics' },
+                { id: 'working-capital', label: 'Balance Sheet' },
                 { id: 'ledger', label: 'Monthly Ledger' },
                 { id: 'board', label: 'Board View' },
               ] as const
@@ -585,6 +593,7 @@ export default function App() {
                   { id: 'projections', label: 'Charts' },
                   { id: 'hiring', label: 'Hiring' },
                   { id: 'unit-economics', label: 'Unit Econ' },
+                  { id: 'working-capital', label: 'Balance' },
                   { id: 'ledger', label: 'Ledger' },
                   { id: 'board', label: 'Board' },
                 ] as const
@@ -1443,6 +1452,13 @@ export default function App() {
                 onApplyGrowthAndChurn={(mrrGrowthRatePct, monthlyChurnPct) =>
                   patchInputs({ mrrGrowthRatePct, monthlyChurnPct })
                 }
+              />
+            )}
+
+            {activeTab === 'working-capital' && (
+              <WorkingCapitalPanel
+                inputs={inputs}
+                summary={summary}
               />
             )}
 

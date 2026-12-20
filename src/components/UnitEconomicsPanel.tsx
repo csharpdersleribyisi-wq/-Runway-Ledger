@@ -52,6 +52,26 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
       ? { label: 'Good (1.0x–2.0x)', color: 'text-teal-700' }
       : { label: 'Capital heavy (> 2.0x)', color: 'text-amber-700' };
 
+  const magicNumberGrade =
+    ue.magicNumberYear1 === null
+      ? { label: 'No S&M or ARR base', color: 'text-slate-500' }
+      : ue.magicNumberYear1 >= 1.0
+      ? { label: 'Top Quartile (>= 1.0x)', color: 'text-green-700' }
+      : ue.magicNumberYear1 >= 0.75
+      ? { label: 'Healthy (0.75x–1.0x)', color: 'text-teal-700' }
+      : ue.magicNumberYear1 >= 0.5
+      ? { label: 'Moderate (0.5x–0.75x)', color: 'text-amber-700' }
+      : { label: 'Capital Drag (< 0.5x)', color: 'text-red-600' };
+
+  const arrPerFteGrade =
+    ue.arrPerEmployeeYear1 >= 200000
+      ? { label: 'Top Decile (>= $200k/FTE)', color: 'text-green-700' }
+      : ue.arrPerEmployeeYear1 >= 150000
+      ? { label: 'Healthy ($150k–$200k/FTE)', color: 'text-teal-700' }
+      : ue.arrPerEmployeeYear1 >= 100000
+      ? { label: 'Solid ($100k–$150k/FTE)', color: 'text-slate-700' }
+      : { label: 'Early Stage (< $100k/FTE)', color: 'text-amber-700' };
+
   return (
     <div className="space-y-6">
       {/* Core SaaS Unit Economics Strip */}
@@ -160,6 +180,32 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
             <div className="text-xs text-slate-500 font-mono tabular-nums pt-0.5">
               Budget-implied CAC:{' '}
               {ue.impliedBlendedCac !== null ? formatCurrency(ue.impliedBlendedCac) : '—'}
+            </div>
+          </div>
+
+          <div className="space-y-1 border-t border-slate-100 pt-5">
+            <div className="text-xs font-medium text-slate-500">SaaS Magic Number (Year 1)</div>
+            <div className="text-2xl font-mono font-semibold text-slate-900 tabular-nums">
+              {ue.magicNumberYear1 !== null ? `${ue.magicNumberYear1.toFixed(2)}x` : '—'}
+            </div>
+            <div className={`text-xs font-medium ${magicNumberGrade.color}`}>
+              {magicNumberGrade.label}
+            </div>
+            <div className="text-xs text-slate-500 pt-0.5">
+              Net New ARR / Trailing S&M Spend
+            </div>
+          </div>
+
+          <div className="space-y-1 border-t border-slate-100 pt-5">
+            <div className="text-xs font-medium text-slate-500">ARR / Full-Time Employee</div>
+            <div className="text-2xl font-mono font-semibold text-slate-900 tabular-nums">
+              {formatCurrency(ue.arrPerEmployeeYear1, true)}
+            </div>
+            <div className={`text-xs font-medium ${arrPerFteGrade.color}`}>
+              {arrPerFteGrade.label}
+            </div>
+            <div className="text-xs text-slate-500 pt-0.5">
+              Productivity per active headcount at M12
             </div>
           </div>
         </div>
