@@ -15,6 +15,17 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
   onApplyGrowthAndChurn,
 }) => {
   const ue = summary.unitEconomics;
+  const effectiveArpu = inputs.segmentedRevenueEnabled ? summary.blendedArpu : inputs.arpu;
+  const effectiveChurnPct = inputs.segmentedRevenueEnabled
+    ? summary.blendedMonthlyChurnPct
+    : inputs.monthlyChurnPct;
+  const totalHorizonSegmentMrr =
+    summary.selfServeMrrAtHorizon + summary.enterpriseMrrAtHorizon;
+  const selfServePct =
+    totalHorizonSegmentMrr > 0
+      ? (summary.selfServeMrrAtHorizon / totalHorizonSegmentMrr) * 100
+      : 100 - inputs.enterpriseSharePct;
+  const enterprisePct = Math.max(0, 100 - selfServePct);
 
   const ltvCacGrade =
     ue.ltvCacRatio >= 5
@@ -81,7 +92,7 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
             </div>
             <div className={`text-xs font-medium ${paybackGrade.color}`}>{paybackGrade.label}</div>
             <div className="text-xs text-slate-500 font-mono tabular-nums pt-0.5">
-              {formatCurrency(inputs.arpu * (inputs.grossMarginPct / 100))}/mo gross margin / acct
+              {formatCurrency(effectiveArpu * (inputs.grossMarginPct / 100))}/mo gross margin / acct
             </div>
           </div>
 
@@ -111,22 +122,26 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
                 : 'Existing cohort contraction'}
             </div>
             <div className="text-xs text-slate-500 font-mono tabular-nums pt-0.5">
-              +{inputs.expansionRatePct}% exp / -{inputs.monthlyChurnPct}% churn monthly
+              +{inputs.expansionRatePct}% exp / -{effectiveChurnPct.toFixed(1)}%{' '}
+              {inputs.segmentedRevenueEnabled ? 'blended ' : ''}churn mo
             </div>
           </div>
 
           <div className="space-y-1 border-t border-slate-100 pt-5">
             <div className="text-xs font-medium text-slate-500">Average Customer Lifetime</div>
             <div className="text-2xl font-mono font-semibold text-slate-900 tabular-nums">
-              {inputs.monthlyChurnPct > 0 ? `${ue.avgLifetimeMonths.toFixed(1)} mo` : '60+ mo'}
+              {effectiveChurnPct > 0 ? `${ue.avgLifetimeMonths.toFixed(1)} mo` : '60+ mo'}
             </div>
             <div className="text-xs text-slate-600">
-              {inputs.monthlyChurnPct > 0
-                ? `Implied by ${inputs.monthlyChurnPct}% monthly churn`
+              {effectiveChurnPct > 0
+                ? `Implied by ${effectiveChurnPct.toFixed(1)}% ${
+                    inputs.segmentedRevenueEnabled ? 'blended ' : 'monthly '
+                  }churn`
                 : 'Zero churn modeled'}
             </div>
             <div className="text-xs text-slate-500 font-mono tabular-nums pt-0.5">
-              ARPU {formatCurrency(inputs.arpu)} · {inputs.grossMarginPct}% GM
+              {inputs.segmentedRevenueEnabled ? 'Blended ARPU' : 'ARPU'}{' '}
+              {formatCurrency(effectiveArpu)} · {inputs.grossMarginPct}% GM
             </div>
           </div>
 
@@ -148,6 +163,74 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
             </div>
           </div>
         </div>
+
+        {inputs.segmentedRevenueEnabled && (
+          <div className="mt-6 border-t border-slate-100 pt-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-800">
+                Revenue Segment Mix at M{inputs.horizonMonths}
+              </span>
+              <span className="font-mono text-slate-500 tabular-nums">
+                {inputs.enterpriseSalesCycleMonths} mo Enterprise sales lag ·{' '}
+                {formatCurrency(effectiveArpu)} blended ARPU
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full overflow-hidden rounded bg-slate-100 flex">
+              <div
+                style={{ width: `${Math.max(0, selfServePct)}%` }}
+                className="bg-teal-700 transition-all"
+                title={`Self-Serve: ${selfServePct.toFixed(1)}%`}
+              />
+              <div
+                style={{ width: `${Math.max(0, enterprisePct)}%` }}
+                className="bg-sky-600 transition-all"
+                title={`Enterprise: ${enterprisePct.toFixed(1)}%`}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-slate-500">
+                  <span className="h-2 w-2 rounded-xs bg-teal-700 inline-block" />
+                  <span>Self-Serve M{inputs.horizonMonths} MRR</span>
+                </div>
+                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(summary.selfServeMrrAtHorizon, true)}{' '}
+                  <span className="font-normal text-slate-500">({selfServePct.toFixed(0)}%)</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                  {formatCurrency(inputs.arpu)} ARPU · {inputs.monthlyChurnPct}% churn · 0m lag
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-slate-500">
+                  <span className="h-2 w-2 rounded-xs bg-sky-600 inline-block" />
+                  <span>Enterprise M{inputs.horizonMonths} MRR</span>
+                </div>
+                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(summary.enterpriseMrrAtHorizon, true)}{' '}
+                  <span className="font-normal text-slate-500">({enterprisePct.toFixed(0)}%)</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                  {formatCurrency(inputs.enterpriseArpu)} ARPU · {inputs.enterpriseChurnPct}% churn ·{' '}
+                  {inputs.enterpriseSalesCycleMonths}m lag
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+                <div className="text-slate-500">Blended Segment Economics</div>
+                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(summary.blendedArpu)} / acct
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                  {summary.blendedMonthlyChurnPct.toFixed(2)}% weighted churn / mo
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2D Sensitivity Matrix: Churn Rate vs MRR Growth Rate */}

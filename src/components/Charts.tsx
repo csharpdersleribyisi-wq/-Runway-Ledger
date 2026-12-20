@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { MonthlyProjection } from '../types/model';
+import { MonteCarloMonthBand, MonthlyProjection } from '../types/model';
+import { CashWaterfallStep } from '../lib/financialModel';
 import { formatCurrency, formatSignedCurrency } from '../lib/formatters';
 
 function getNiceTicks(minVal: number, maxVal: number, count = 5): {
@@ -1266,4 +1267,1195 @@ export const BoardCasesChart: React.FC<BoardCasesChartProps> = ({
     </div>
   );
 };
+
+interface CashWaterfallChartProps {
+  steps: CashWaterfallStep[];
+}
+
+export const CashWaterfallChart: React.FC<CashWaterfallChartProps> = ({ steps }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 260;
+  const pad = { top: 28, right: 20, bottom: 48, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { ticks, yFor, xFor, barWidth } = useMemo(() => {
+    const vals = [0];
+    for (const s of steps) {
+      vals.push(s.startY, s.endY);
+    }
+    const rawMin = Math.min(0, ...vals);
+    const rawMax = Math.max(50000, ...vals);
+    const scale = getNiceTicks(rawMin, rawMax, 5);
+
+    const yFn = (val: number) => {
+      const ratio = (val - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+
+    const stepW = plotW / Math.max(1, steps.length);
+    const bw = Math.min(54, Math.max(20, stepW * 0.62));
+    const xFn = (idx: number) => pad.left + idx * stepW + stepW / 2;
+
+    return {
+      ticks: scale.ticks,
+      yFor: yFn,
+      xFor: xFn,
+      barWidth: bw,
+    };
+  }, [steps, plotH, plotW, pad.left, pad.top]);
+
+  const hovered = hoverIdx !== null ? steps[hoverIdx] : null;
+  const zeroY = yFor(0);
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Cumulative cash flow waterfall chart"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          const isZero = tick === 0;
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={isZero ? '#94a3b8' : '#e2e8f0'}
+                strokeWidth={isZero ? 1.25 : 1}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="text-[11px] font-mono tabular-nums fill-slate-500"
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Connector lines + floating waterfall bars */}
+        {steps.map((step, i) => {
+          const cx = xFor(i);
+          const y1 = yFor(step.startY);
+          const y2 = yFor(step.endY);
+          const top = Math.min(y1, y2);
+          const h = Math.max(3, Math.abs(y1 - y2));
+          const isHovered = hoverIdx === i;
+
+          const fill =
+            step.kind === 'total'
+              ? step.endY < 0
+                ? '#dc2626'
+                : '#0f172a'
+              : step.kind === 'positive'
+              ? '#0f766e'
+              : '#d97706';
+
+          const nextStep = steps[i + 1];
+          const connectorY = yFor(step.endY);
+
+          return (
+            <g key={step.id}>
+              {nextStep && (
+                <line
+                  x1={cx + barWidth / 2}
+                  x2={xFor(i + 1) - barWidth / 2}
+                  y1={connectorY}
+                  y2={connectorY}
+                  stroke="#cbd5e1"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              )}
+              <rect
+                x={cx - barWidth / 2}
+                y={top}
+                width={barWidth}
+                height={h}
+                rx={2.5}
+                fill={fill}
+                opacity={hoverIdx === null || isHovered ? 0.92 : 0.55}
+              />
+              <text
+                x={cx}
+                y={Math.max(12, top - 6)}
+                textAnchor="middle"
+                className={`text-[10px] font-mono font-semibold tabular-nums ${
+                  step.kind === 'total'
+                    ? 'fill-slate-800'
+                    : step.kind === 'positive'
+                    ? 'fill-teal-800'
+                    : 'fill-amber-800'
+                }`}
+              >
+                {step.kind === 'total'
+                  ? formatCurrency(step.amount, true)
+                  : formatSignedCurrency(step.amount, true)}
+              </text>
+              <text
+                x={cx}
+                y={height - 16}
+                textAnchor="middle"
+                className="text-[10px] font-sans fill-slate-600"
+              >
+                {step.label}
+              </text>
+              <rect
+                x={cx - plotW / steps.length / 2}
+                y={pad.top}
+                width={plotW / steps.length}
+                height={plotH}
+                fill="transparent"
+                onMouseEnter={() => setHoverIdx(i)}
+              />
+            </g>
+          );
+        })}
+
+        {zeroY > 0 && (
+          <line
+            x1={pad.left}
+            x2={pad.left + plotW}
+            y1={zeroY}
+            y2={zeroY}
+            stroke="#94a3b8"
+            strokeWidth={1}
+          />
+        )}
+      </svg>
+
+      {hovered && (
+        <div className="pointer-events-none absolute top-2 right-6 z-10 w-56 rounded-lg border border-slate-200 bg-white/95 p-2.5 shadow-sm text-xs">
+          <div className="font-semibold text-slate-900">{hovered.label}</div>
+          <div className="mt-1 flex justify-between font-mono tabular-nums">
+            <span className="font-sans text-slate-500">
+              {hovered.kind === 'total' ? 'Cash Balance' : 'Horizon Impact'}
+            </span>
+            <span
+              className={`font-semibold ${
+                hovered.kind === 'total'
+                  ? 'text-slate-900'
+                  : hovered.amount >= 0
+                  ? 'text-teal-700'
+                  : 'text-amber-700'
+              }`}
+            >
+              {hovered.kind === 'total'
+                ? formatCurrency(hovered.amount)
+                : formatSignedCurrency(hovered.amount)}
+            </span>
+          </div>
+          {hovered.kind !== 'total' && (
+            <div className="mt-0.5 flex justify-between font-mono tabular-nums text-[11px] text-slate-500">
+              <span className="font-sans">Running Cash</span>
+              <span>{formatCurrency(hovered.endY)}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface DepartmentOpexChartProps {
+  months: MonthlyProjection[];
+}
+
+export const DepartmentOpexChart: React.FC<DepartmentOpexChartProps> = ({ months }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 270;
+  const pad = { top: 24, right: 24, bottom: 38, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { ticks, yFor, xFor, barWidth } = useMemo(() => {
+    const maxVal = Math.max(10000, ...months.map((m) => m.totalOpex));
+    const scale = getNiceTicks(0, maxVal, 5);
+
+    const yFn = (val: number) => {
+      const ratio = (val - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+
+    const stepW = plotW / Math.max(1, months.length);
+    const bw = Math.max(4, Math.min(20, stepW * 0.64));
+    const xFn = (idx: number) => pad.left + idx * stepW + stepW / 2;
+
+    return { ticks: scale.ticks, yFor: yFn, xFor: xFn, barWidth: bw };
+  }, [months, plotH, plotW, pad.left, pad.top]);
+
+  const hovered = hoverIdx !== null ? months[hoverIdx] : null;
+  const xTickStep = months.length <= 24 ? 3 : 6;
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Department operating expense breakdown chart"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={tick === 0 ? '#94a3b8' : '#e2e8f0'}
+                strokeWidth={tick === 0 ? 1.25 : 1}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="text-[11px] font-mono tabular-nums fill-slate-500"
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const cx = xFor(i);
+          const eng = m.departmentPayroll?.Engineering || 0;
+          const prod = m.departmentPayroll?.['Product & Design'] || 0;
+          const gtm =
+            (m.departmentPayroll?.['Go-to-Market'] || 0) +
+            m.marketingSpend +
+            m.salesCommissionCost;
+          const opsOverhead =
+            (m.departmentPayroll?.Operations || 0) + m.fixedOpex + m.variableOpex;
+
+          const s1 = eng;
+          const s2 = s1 + prod;
+          const s3 = s2 + gtm;
+          const s4 = s3 + opsOverhead;
+
+          const y0 = yFor(0);
+          const y1 = yFor(s1);
+          const y2 = yFor(s2);
+          const y3 = yFor(s3);
+          const y4 = yFor(s4);
+          const isHovered = hoverIdx === i;
+
+          return (
+            <g key={m.monthIndex} opacity={hoverIdx === null || isHovered ? 0.92 : 0.55}>
+              <rect x={cx - barWidth / 2} y={y1} width={barWidth} height={Math.max(0, y0 - y1)} fill="#1e293b" />
+              <rect x={cx - barWidth / 2} y={y2} width={barWidth} height={Math.max(0, y1 - y2)} fill="#0284c7" />
+              <rect x={cx - barWidth / 2} y={y3} width={barWidth} height={Math.max(0, y2 - y3)} fill="#0f766e" />
+              <rect x={cx - barWidth / 2} y={y4} width={barWidth} height={Math.max(0, y3 - y4)} fill="#cbd5e1" rx={1} />
+            </g>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const isFirst = i === 0;
+          const isLast = i === months.length - 1;
+          const isStep = (i + 1) % xTickStep === 0;
+          if (!isFirst && !isLast && !isStep) return null;
+          return (
+            <text
+              key={m.monthIndex}
+              x={xFor(i)}
+              y={height - 10}
+              textAnchor={isFirst ? 'start' : isLast ? 'end' : 'middle'}
+              className="text-[11px] font-mono fill-slate-500 tabular-nums"
+            >
+              {m.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const stepW = plotW / Math.max(1, months.length);
+          return (
+            <rect
+              key={`hit-dept-${m.monthIndex}`}
+              x={xFor(i) - stepW / 2}
+              y={pad.top}
+              width={stepW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > months.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
+            <span className="font-semibold text-slate-900">
+              M{hovered.monthIndex} · {hovered.dateLabel}
+            </span>
+            <span className="font-mono text-slate-500">{hovered.activeHeadcount} HC</span>
+          </div>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="font-sans text-slate-700">Engineering</span>
+              <span>{formatCurrency(hovered.departmentPayroll?.Engineering || 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-sky-700">Product & Design</span>
+              <span>{formatCurrency(hovered.departmentPayroll?.['Product & Design'] || 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-teal-800">GTM (Payroll + S&M + Comm)</span>
+              <span>
+                {formatCurrency(
+                  (hovered.departmentPayroll?.['Go-to-Market'] || 0) +
+                    hovered.marketingSpend +
+                    hovered.salesCommissionCost
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-slate-500">Ops & Overhead</span>
+              <span>
+                {formatCurrency(
+                  (hovered.departmentPayroll?.Operations || 0) +
+                    hovered.fixedOpex +
+                    hovered.variableOpex
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-1 mt-1 font-semibold">
+              <span className="font-sans text-slate-900">Total OpEx</span>
+              <span className="text-slate-900">{formatCurrency(hovered.totalOpex)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface MrrBridgeChartProps {
+  months: MonthlyProjection[];
+}
+
+export const MrrBridgeChart: React.FC<MrrBridgeChartProps> = ({ months }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 250;
+  const pad = { top: 24, right: 24, bottom: 36, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { ticks, yFor, xFor, barWidth, netNewLine } = useMemo(() => {
+    const vals: number[] = [0];
+    for (const m of months) {
+      vals.push(m.newMrr + m.expansionMrr, -m.churnedMrr, m.netNewMrr);
+    }
+    const rawMin = Math.min(-1000, ...vals);
+    const rawMax = Math.max(2000, ...vals);
+    const scale = getNiceTicks(rawMin, rawMax, 5);
+
+    const yFn = (v: number) => {
+      const ratio = (v - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+
+    const stepW = plotW / Math.max(1, months.length);
+    const bw = Math.max(4, Math.min(18, stepW * 0.62));
+    const xFn = (idx: number) => pad.left + idx * stepW + stepW / 2;
+
+    const netLine = months
+      .map((m, i) => `${i === 0 ? 'M' : 'L'} ${xFn(i).toFixed(1)} ${yFn(m.netNewMrr).toFixed(1)}`)
+      .join(' ');
+
+    return {
+      ticks: scale.ticks,
+      yFor: yFn,
+      xFor: xFn,
+      barWidth: bw,
+      netNewLine: netLine,
+    };
+  }, [months, plotH, plotW, pad.left, pad.top]);
+
+  const zeroY = yFor(0);
+  const hovered = hoverIdx !== null ? months[hoverIdx] : null;
+  const xTickStep = months.length <= 24 ? 3 : 6;
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Monthly MRR bridge chart showing new, GTM, expansion, and churned MRR"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          const isZero = tick === 0;
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={isZero ? '#64748b' : '#e2e8f0'}
+                strokeWidth={isZero ? 1.25 : 1}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="text-[11px] font-mono tabular-nums fill-slate-500"
+              >
+                {formatSignedCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const cx = xFor(i);
+          const gtm = m.gtmPaidNewMrr + m.gtmHireNewMrr;
+          const s1 = m.organicNewMrr;
+          const s2 = s1 + gtm;
+          const s3 = s2 + m.expansionMrr;
+
+          const y1 = yFor(s1);
+          const y2 = yFor(s2);
+          const y3 = yFor(s3);
+          const yChurn = yFor(-m.churnedMrr);
+          const isHovered = hoverIdx === i;
+
+          return (
+            <g key={m.monthIndex} opacity={hoverIdx === null || isHovered ? 0.9 : 0.52}>
+              <rect x={cx - barWidth / 2} y={y1} width={barWidth} height={Math.max(0, zeroY - y1)} fill="#0f766e" />
+              <rect x={cx - barWidth / 2} y={y2} width={barWidth} height={Math.max(0, y1 - y2)} fill="#0284c7" />
+              <rect x={cx - barWidth / 2} y={y3} width={barWidth} height={Math.max(0, y2 - y3)} fill="#16a34a" rx={1} />
+              <rect
+                x={cx - barWidth / 2}
+                y={zeroY}
+                width={barWidth}
+                height={Math.max(0, yChurn - zeroY)}
+                fill="#dc2626"
+                rx={1}
+              />
+            </g>
+          );
+        })}
+
+        <path d={netNewLine} fill="none" stroke="#0f172a" strokeWidth="2" strokeLinejoin="round" />
+
+        {months.map((m, i) => {
+          const isFirst = i === 0;
+          const isLast = i === months.length - 1;
+          const isStep = (i + 1) % xTickStep === 0;
+          if (!isFirst && !isLast && !isStep) return null;
+          return (
+            <text
+              key={m.monthIndex}
+              x={xFor(i)}
+              y={height - 10}
+              textAnchor={isFirst ? 'start' : isLast ? 'end' : 'middle'}
+              className="text-[11px] font-mono fill-slate-500 tabular-nums"
+            >
+              {m.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const stepW = plotW / Math.max(1, months.length);
+          return (
+            <rect
+              key={`hit-bridge-${m.monthIndex}`}
+              x={xFor(i) - stepW / 2}
+              y={pad.top}
+              width={stepW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > months.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
+            <span className="font-semibold text-slate-900">
+              M{hovered.monthIndex} · {hovered.dateLabel}
+            </span>
+            <span className="font-mono text-slate-500">{formatCurrency(hovered.endingMrr)} MRR</span>
+          </div>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="font-sans text-teal-800">+ Organic New MRR</span>
+              <span className="text-teal-700">+{formatCurrency(hovered.organicNewMrr)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-sky-700">+ GTM Spend & Reps</span>
+              <span className="text-sky-700">
+                +{formatCurrency(hovered.gtmPaidNewMrr + hovered.gtmHireNewMrr)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-green-700">+ Expansion MRR</span>
+              <span className="text-green-700">+{formatCurrency(hovered.expansionMrr)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-red-600">- Churned MRR</span>
+              <span className="text-red-600">-{formatCurrency(hovered.churnedMrr)}</span>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-1 mt-1 font-semibold">
+              <span className="font-sans text-slate-900">Net New MRR</span>
+              <span className={hovered.netNewMrr >= 0 ? 'text-green-700' : 'text-red-600'}>
+                {formatSignedCurrency(hovered.netNewMrr)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface CashMonteCarloChartProps {
+  bands: MonteCarloMonthBand[];
+  deterministicMonths: MonthlyProjection[];
+  startingCash: number;
+}
+
+export const CashMonteCarloChart: React.FC<CashMonteCarloChartProps> = ({
+  bands,
+  deterministicMonths,
+  startingCash,
+}) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 310;
+  const pad = { top: 26, right: 24, bottom: 40, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const {
+    minVal,
+    ticks,
+    xFor,
+    yFor,
+    outerBandPath,
+    innerBandPath,
+    p90Line,
+    p50Line,
+    p10Line,
+    detLine,
+  } = useMemo(() => {
+    const vals = [startingCash];
+    for (const b of bands) {
+      vals.push(b.p10Cash, b.p90Cash);
+    }
+    for (const m of deterministicMonths) {
+      vals.push(m.endingCash);
+    }
+    const scale = getNiceTicks(Math.min(0, ...vals), Math.max(50000, ...vals), 5);
+    const yFn = (val: number) => {
+      const ratio = (val - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+    const xFn = (idx: number) => {
+      if (bands.length <= 1) return pad.left;
+      return pad.left + (idx / (bands.length - 1)) * plotW;
+    };
+
+    const buildLine = (pts: Array<{ x: number; y: number }>) =>
+      pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+
+    const buildPolygon = (
+      upper: Array<{ x: number; y: number }>,
+      lower: Array<{ x: number; y: number }>
+    ) => {
+      if (upper.length === 0) return '';
+      const top = buildLine(upper);
+      const bottom = [...lower]
+        .reverse()
+        .map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+        .join(' ');
+      return `${top} ${bottom} Z`;
+    };
+
+    const p90Pts = bands.map((b, i) => ({ x: xFn(i), y: yFn(b.p90Cash) }));
+    const p75Pts = bands.map((b, i) => ({ x: xFn(i), y: yFn(b.p75Cash) }));
+    const p50Pts = bands.map((b, i) => ({ x: xFn(i), y: yFn(b.p50Cash) }));
+    const p25Pts = bands.map((b, i) => ({ x: xFn(i), y: yFn(b.p25Cash) }));
+    const p10Pts = bands.map((b, i) => ({ x: xFn(i), y: yFn(b.p10Cash) }));
+    const detPts = deterministicMonths.slice(0, bands.length).map((m, i) => ({
+      x: xFn(i),
+      y: yFn(m.endingCash),
+    }));
+
+    return {
+      minVal: scale.min,
+      ticks: scale.ticks,
+      xFor: xFn,
+      yFor: yFn,
+      outerBandPath: buildPolygon(p90Pts, p10Pts),
+      innerBandPath: buildPolygon(p75Pts, p25Pts),
+      p90Line: buildLine(p90Pts),
+      p50Line: buildLine(p50Pts),
+      p10Line: buildLine(p10Pts),
+      detLine: buildLine(detPts),
+    };
+  }, [bands, deterministicMonths, startingCash, plotH, plotW, pad.left, pad.top]);
+
+  const zeroY = yFor(0);
+  const hovered = hoverIdx !== null ? bands[hoverIdx] : null;
+  const xTickStep = bands.length <= 24 ? 3 : 6;
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label="Monte Carlo cash runway probability fan chart"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <clipPath id="mcPlotClip">
+            <rect x={pad.left} y={pad.top} width={plotW} height={plotH} />
+          </clipPath>
+        </defs>
+
+        {minVal < 0 && (
+          <rect
+            x={pad.left}
+            y={zeroY}
+            width={plotW}
+            height={Math.max(0, pad.top + plotH - zeroY)}
+            fill="#fef2f2"
+          />
+        )}
+
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          const isZero = tick === 0;
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={isZero ? '#dc2626' : '#e2e8f0'}
+                strokeWidth={isZero ? 1.25 : 1}
+                strokeDasharray={isZero ? '4 4' : undefined}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className={`text-[11px] font-mono tabular-nums ${
+                  isZero ? 'fill-red-600 font-semibold' : 'fill-slate-500'
+                }`}
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        <g clipPath="url(#mcPlotClip)">
+          {outerBandPath && <path d={outerBandPath} fill="#0284c7" fillOpacity="0.11" />}
+          {innerBandPath && <path d={innerBandPath} fill="#0f766e" fillOpacity="0.16" />}
+          {detLine && (
+            <path
+              d={detLine}
+              fill="none"
+              stroke="#64748b"
+              strokeWidth="1.5"
+              strokeDasharray="2 3"
+            />
+          )}
+          {p90Line && (
+            <path
+              d={p90Line}
+              fill="none"
+              stroke="#16a34a"
+              strokeWidth="1.75"
+              strokeDasharray="5 3"
+            />
+          )}
+          {p10Line && (
+            <path
+              d={p10Line}
+              fill="none"
+              stroke="#d97706"
+              strokeWidth="1.75"
+              strokeDasharray="5 3"
+            />
+          )}
+          {p50Line && (
+            <path
+              d={p50Line}
+              fill="none"
+              stroke="#0f766e"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+          )}
+        </g>
+
+        {bands.map((b, i) => {
+          const isFirst = i === 0;
+          const isLast = i === bands.length - 1;
+          const isStep = (i + 1) % xTickStep === 0;
+          if (!isFirst && !isLast && !isStep) return null;
+          return (
+            <text
+              key={b.monthIndex}
+              x={xFor(i)}
+              y={height - 12}
+              textAnchor={isFirst ? 'start' : isLast ? 'end' : 'middle'}
+              className="text-[11px] font-mono fill-slate-500 tabular-nums"
+            >
+              {b.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {hoverIdx !== null && hovered && (
+          <g>
+            <line
+              x1={xFor(hoverIdx)}
+              x2={xFor(hoverIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#475569"
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.p90Cash)} r={3.5} fill="#16a34a" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.p50Cash)} r={4} fill="#0f766e" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.p10Cash)} r={3.5} fill="#d97706" stroke="#fff" strokeWidth={1.5} />
+          </g>
+        )}
+
+        {bands.map((b, i) => {
+          const stepW = plotW / Math.max(1, bands.length - 1);
+          return (
+            <rect
+              key={`mc-hit-${b.monthIndex}`}
+              x={Math.max(pad.left, xFor(i) - stepW / 2)}
+              y={pad.top}
+              width={stepW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > bands.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > bands.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
+            <span className="font-semibold text-slate-900">
+              M{hovered.monthIndex} · {hovered.dateLabel}
+            </span>
+            <span
+              className={`font-mono font-semibold ${
+                hovered.survivalRatePct >= 80
+                  ? 'text-green-700'
+                  : hovered.survivalRatePct >= 55
+                  ? 'text-amber-700'
+                  : 'text-red-600'
+              }`}
+            >
+              {hovered.survivalRatePct.toFixed(0)}% alive
+            </span>
+          </div>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="font-sans text-green-700">P90 Upside Cash</span>
+              <span className="text-slate-900">{formatCurrency(hovered.p90Cash)}</span>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <span className="font-sans text-teal-800">P50 Median Cash</span>
+              <span className="text-slate-900">{formatCurrency(hovered.p50Cash)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-amber-700">P10 Downside Cash</span>
+              <span className={hovered.p10Cash <= 0 ? 'text-red-600 font-semibold' : 'text-slate-900'}>
+                {formatCurrency(hovered.p10Cash)}
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-1 mt-1 text-[11px] text-slate-500">
+              <span className="font-sans">P50 Median ARR</span>
+              <span>{formatCurrency(hovered.p50Mrr * 12, true)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface ActualVsPlanChartProps {
+  months: MonthlyProjection[];
+  metric: 'mrr' | 'opex' | 'cash';
+}
+
+export const ActualVsPlanChart: React.FC<ActualVsPlanChartProps> = ({ months, metric }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 270;
+  const pad = { top: 24, right: 24, bottom: 38, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const getValues = (m: MonthlyProjection) => {
+    if (metric === 'mrr') {
+      return { actual: m.endingMrr, plan: m.baselineEndingMrr, lowerIsBetter: false };
+    }
+    if (metric === 'opex') {
+      return { actual: m.totalOpex, plan: m.baselineTotalOpex, lowerIsBetter: true };
+    }
+    return { actual: m.endingCash, plan: m.baselineEndingCash, lowerIsBetter: false };
+  };
+
+  const {
+    ticks,
+    yFor,
+    xFor,
+    planPath,
+    actualPath,
+    reforecastPath,
+    varianceAreaPath,
+    lastActualIdx,
+  } = useMemo(() => {
+    const vals: number[] = [0];
+    let lastAct = -1;
+    months.forEach((m, i) => {
+      const { actual, plan } = getValues(m);
+      vals.push(actual, plan);
+      if (m.isActual || m.hasOverride) lastAct = i;
+    });
+
+    const rawMin = Math.min(0, ...vals);
+    const rawMax = Math.max(10000, ...vals);
+    const scale = getNiceTicks(rawMin, rawMax, 5);
+
+    const yFn = (v: number) => {
+      const ratio = (v - scale.min) / (scale.max - scale.min || 1);
+      return pad.top + plotH - ratio * plotH;
+    };
+
+    const xFn = (idx: number) => {
+      if (months.length <= 1) return pad.left;
+      return pad.left + (idx / (months.length - 1)) * plotW;
+    };
+
+    const planPts = months.map((m, i) => ({ x: xFn(i), y: yFn(getValues(m).plan) }));
+    const actualPts = months.map((m, i) => ({ x: xFn(i), y: yFn(getValues(m).actual) }));
+
+    const pPath = planPts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+
+    const closedPts = lastAct >= 0 ? actualPts.slice(0, lastAct + 1) : [];
+    const actPath =
+      closedPts.length > 1
+        ? closedPts
+            .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(' ')
+        : '';
+
+    const forwardPts = lastAct >= 0 ? actualPts.slice(lastAct) : actualPts;
+    const refPath = forwardPts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+
+    const revPlan = [...planPts].reverse();
+    const vArea =
+      actualPts.length > 0
+        ? `M ${actualPts.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' L ')} L ${revPlan
+            .map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(' L ')} Z`
+        : '';
+
+    return {
+      ticks: scale.ticks,
+      yFor: yFn,
+      xFor: xFn,
+      planPath: pPath,
+      actualPath: actPath,
+      reforecastPath: refPath,
+      varianceAreaPath: vArea,
+      lastActualIdx: lastAct,
+    };
+  }, [months, metric, plotH, plotW, pad.left, pad.top]);
+
+  const hovered = hoverIdx !== null ? months[hoverIdx] : null;
+  const hoveredVals = hovered ? getValues(hovered) : null;
+  const xTickStep = months.length <= 24 ? 3 : 6;
+
+  return (
+    <div className="relative w-full select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto overflow-visible"
+        role="img"
+        aria-label={`Actual versus plan variance chart for ${metric}`}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          const isZero = tick === 0;
+          return (
+            <g key={tick}>
+              <line
+                x1={pad.left}
+                x2={pad.left + plotW}
+                y1={y}
+                y2={y}
+                stroke={isZero ? '#94a3b8' : '#e2e8f0'}
+                strokeWidth={isZero ? 1.25 : 1}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="text-[11px] font-mono tabular-nums fill-slate-500"
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        {lastActualIdx >= 0 && lastActualIdx < months.length - 1 && (
+          <g>
+            <line
+              x1={xFor(lastActualIdx)}
+              x2={xFor(lastActualIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#475569"
+              strokeWidth={1.25}
+              strokeDasharray="3 3"
+            />
+            <text
+              x={Math.min(pad.left + plotW - 44, Math.max(pad.left + 44, xFor(lastActualIdx)))}
+              y={pad.top - 8}
+              textAnchor="middle"
+              className="text-[10px] font-mono font-semibold fill-slate-700"
+            >
+              Closed M{months[lastActualIdx].monthIndex}
+            </text>
+          </g>
+        )}
+
+        {varianceAreaPath && <path d={varianceAreaPath} fill="#0f766e" fillOpacity={0.09} />}
+        {planPath && (
+          <path
+            d={planPath}
+            fill="none"
+            stroke="#94a3b8"
+            strokeWidth="2"
+            strokeDasharray="5 4"
+            strokeLinejoin="round"
+          />
+        )}
+        {reforecastPath && (
+          <path
+            d={reforecastPath}
+            fill="none"
+            stroke="#0f766e"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+        )}
+        {actualPath && (
+          <path
+            d={actualPath}
+            fill="none"
+            stroke="#0f172a"
+            strokeWidth="2.75"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {months.map((m, i) => {
+          if (!m.isActual && !m.hasOverride) return null;
+          const { actual } = getValues(m);
+          return (
+            <circle
+              key={`bva-dot-${m.monthIndex}`}
+              cx={xFor(i)}
+              cy={yFor(actual)}
+              r={3.5}
+              fill="#0f172a"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+            />
+          );
+        })}
+
+        {months.map((m, i) => {
+          const isFirst = i === 0;
+          const isLast = i === months.length - 1;
+          const isStep = (i + 1) % xTickStep === 0;
+          if (!isFirst && !isLast && !isStep) return null;
+          return (
+            <text
+              key={m.monthIndex}
+              x={xFor(i)}
+              y={height - 10}
+              textAnchor={isFirst ? 'start' : isLast ? 'end' : 'middle'}
+              className="text-[11px] font-mono fill-slate-500 tabular-nums"
+            >
+              {m.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {hoverIdx !== null && hovered && hoveredVals && (
+          <g>
+            <line
+              x1={xFor(hoverIdx)}
+              x2={xFor(hoverIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#475569"
+              strokeWidth={1}
+              strokeDasharray="2 2"
+            />
+            <circle
+              cx={xFor(hoverIdx)}
+              cy={yFor(hoveredVals.plan)}
+              r={3.5}
+              fill="#94a3b8"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+            />
+            <circle
+              cx={xFor(hoverIdx)}
+              cy={yFor(hoveredVals.actual)}
+              r={4.5}
+              fill={hovered.isActual || hovered.hasOverride ? '#0f172a' : '#0f766e'}
+              stroke="#ffffff"
+              strokeWidth={2}
+            />
+          </g>
+        )}
+
+        {months.map((m, i) => {
+          const colW = plotW / Math.max(1, months.length);
+          return (
+            <rect
+              key={`hit-bva-${m.monthIndex}`}
+              x={xFor(i) - colW / 2}
+              y={pad.top}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && hoveredVals && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > months.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
+            <span className="font-semibold text-slate-900">
+              M{hovered.monthIndex} · {hovered.dateLabel}
+            </span>
+            <span className="font-mono text-[11px] text-slate-500">
+              {hovered.isActual ? 'Actual' : hovered.hasOverride ? 'Edited' : 'Re-forecast'}
+            </span>
+          </div>
+          {(() => {
+            const diff = hoveredVals.actual - hoveredVals.plan;
+            const pct = hoveredVals.plan !== 0 ? (diff / Math.abs(hoveredVals.plan)) * 100 : 0;
+            const isFavorable = hoveredVals.lowerIsBetter ? diff <= 0 : diff >= 0;
+            return (
+              <div className="space-y-1 font-mono tabular-nums">
+                <div className="flex justify-between">
+                  <span className="font-sans text-slate-500">
+                    {hovered.isActual ? 'Actual' : 'Re-forecast'}
+                  </span>
+                  <span className="font-semibold text-slate-900">
+                    {formatCurrency(hoveredVals.actual)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-sans text-slate-500">Original Plan</span>
+                  <span className="text-slate-600">{formatCurrency(hoveredVals.plan)}</span>
+                </div>
+                <div className="flex justify-between border-t border-slate-100 pt-1 mt-1">
+                  <span className="font-sans text-slate-600">Variance</span>
+                  <span className={`font-semibold ${isFavorable ? 'text-green-700' : 'text-red-600'}`}>
+                    {formatSignedCurrency(diff)} ({pct >= 0 ? '+' : ''}
+                    {pct.toFixed(1)}%)
+                  </span>
+                </div>
+                {hovered.override?.note && (
+                  <div className="border-t border-slate-100 pt-1 mt-1 font-sans text-[11px] text-slate-600">
+                    Note: {hovered.override.note}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+    </div>
+  );
+};
+
+
+
 

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
   CheckCircle2,
   Download,
   Link2,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -18,10 +20,13 @@ import {
 } from './types/model';
 import {
   SCENARIO_PRESETS,
+  createDefaultCloseState,
   exportLedgerCsv,
   normalizeModelInputs,
   runFinancialModel,
+  runMonteCarloSimulation,
 } from './lib/financialModel';
+import { buildSampleActualsCsv, parseActualsCsv } from './lib/actualsCsv';
 import {
   buildShareUrl,
   clearScenarioParamFromUrl,
@@ -29,11 +34,16 @@ import {
 } from './lib/urlShare';
 import { formatCurrency } from './lib/formatters';
 import {
+  ActualVsPlanChart,
   BurnAndRevenueChart,
+  CashMonteCarloChart,
   CashRunwayChart,
+  DepartmentOpexChart,
   MrrAndHeadcountChart,
+  MrrBridgeChart,
 } from './components/Charts';
 import { ControlsSidebar } from './components/ControlsSidebar';
+import { DefaultAliveSolver } from './components/DefaultAliveSolver';
 import { HiringPlan } from './components/HiringPlan';
 import { UnitEconomicsPanel } from './components/UnitEconomicsPanel';
 import { MonthlyLedger } from './components/MonthlyLedger';
@@ -91,10 +101,22 @@ export default function App() {
     loadSavedScenarios()
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('projections');
-  const [burnChartMode, setBurnChartMode] = useState<'breakdown' | 'net-burn'>('breakdown');
+  const [cashChartMode, setCashChartMode] = useState<'trajectory' | 'monte-carlo' | 'bva'>(
+    'trajectory'
+  );
+  const [bvaMetric, setBvaMetric] = useState<'mrr' | 'opex' | 'cash'>('mrr');
+  const [mcVolatility, setMcVolatility] = useState<'calm' | 'typical' | 'volatile'>('typical');
+  const [mcSeed, setMcSeed] = useState<number>(1337);
+  const [burnChartMode, setBurnChartMode] = useState<'breakdown' | 'net-burn' | 'department'>('breakdown');
+  const [mrrChartMode, setMrrChartMode] = useState<'trajectory' | 'bridge'>('trajectory');
   const [compareId, setCompareId] = useState<string>('none');
   const [showMobileControls, setShowMobileControls] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
 
   // Inline scenario snapshot saver (no window.prompt)
   const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
@@ -117,6 +139,20 @@ export default function App() {
   }, [savedScenarios]);
 
   const summary = useMemo(() => runFinancialModel(inputs), [inputs]);
+
+  const monteCarlo = useMemo(() => {
+    const volConfig =
+      mcVolatility === 'calm'
+        ? { growthStdDevPct: 1.4, churnStdDevPct: 0.6 }
+        : mcVolatility === 'volatile'
+        ? { growthStdDevPct: 4.0, churnStdDevPct: 1.8 }
+        : { growthStdDevPct: 2.4, churnStdDevPct: 1.0 };
+    return runMonteCarloSimulation(inputs, {
+      trials: 240,
+      ...volConfig,
+      seed: mcSeed,
+    });
+  }, [inputs, mcVolatility, mcSeed]);
 
   const comparison = useMemo(() => {
     if (compareId === 'none') return null;
@@ -157,6 +193,22 @@ export default function App() {
       }
       return { ...prev, monthOverrides: nextOverrides };
     });
+  };
+
+  const handleImportOverrides = (
+    imported: Record<number, MonthOverride>,
+    calibratedOrganicGrowthPct?: number
+  ) => {
+    setInputs((prev) => ({
+      ...prev,
+      monthOverrides: {
+        ...prev.monthOverrides,
+        ...imported,
+      },
+      ...(typeof calibratedOrganicGrowthPct === 'number'
+        ? { mrrGrowthRatePct: calibratedOrganicGrowthPct }
+        : {}),
+    }));
   };
 
   const handleClearAllOverrides = () => {
@@ -233,7 +285,97 @@ export default function App() {
     window.setTimeout(() => setShareCopied(false), 2200);
   };
 
+  const handleExportJsonBackup = () => {
+    const payload = {
+      v: 3,
+      app: 'Runway Ledger',
+      exportedAt: new Date().toISOString(),
+      inputs,
+      savedScenarios,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.download = `runway-ledger-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setBackupNotice({
+      type: 'success',
+      text: `Exported workspace backup (${savedScenarios.length} saved snapshot${
+        savedScenarios.length === 1 ? '' : 's'
+      }).`,
+    });
+  };
+
+  const handleImportJsonBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        inputs?: Partial<ModelInputs>;
+        savedScenarios?: SavedScenario[];
+        startingCash?: number;
+        hires?: unknown[];
+      };
+
+      const candidateInputs =
+        parsed && typeof parsed === 'object' && parsed.inputs
+          ? parsed.inputs
+          : parsed && typeof parsed.startingCash === 'number'
+          ? (parsed as Partial<ModelInputs>)
+          : null;
+
+      if (!candidateInputs || typeof candidateInputs.startingCash !== 'number') {
+        setBackupNotice({
+          type: 'error',
+          text: 'Invalid backup JSON: expected a Runway Ledger workspace file.',
+        });
+        return;
+      }
+
+      const nextInputs = normalizeModelInputs(candidateInputs);
+      const nextSaved = Array.isArray(parsed.savedScenarios)
+        ? parsed.savedScenarios
+            .filter((s) => s && typeof s.name === 'string' && s.inputs)
+            .map((s) => ({
+              id: s.id || `saved-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              name: s.name,
+              savedAt: s.savedAt || new Date().toISOString(),
+              inputs: normalizeModelInputs(s.inputs),
+            }))
+        : savedScenarios;
+
+      setInputs(nextInputs);
+      if (Array.isArray(parsed.savedScenarios)) {
+        setSavedScenarios(nextSaved);
+      }
+      setCompareId('none');
+      setBackupNotice({
+        type: 'success',
+        text: `Restored "${nextInputs.scenarioName}"${
+          Array.isArray(parsed.savedScenarios)
+            ? ` + ${nextSaved.length} saved snapshot${nextSaved.length === 1 ? '' : 's'}`
+            : ''
+        }.`,
+      });
+    } catch {
+      setBackupNotice({
+        type: 'error',
+        text: 'Could not parse JSON backup file. Check file encoding and try again.',
+      });
+    }
+  };
+
   const month1 = summary.months[0];
+  const month12 = summary.months[Math.min(11, summary.months.length - 1)];
   const ue = summary.unitEconomics;
 
   const runwayDisplay =
@@ -527,6 +669,34 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleExportJsonBackup}
+              title="Export full workspace and saved snapshots as JSON"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Backup JSON</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => backupFileInputRef.current?.click()}
+              title="Restore workspace and saved snapshots from a JSON backup"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Restore JSON</span>
+            </button>
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Restore JSON workspace backup"
+              onChange={handleImportJsonBackup}
+              className="hidden"
+            />
+
+            <button
+              type="button"
               onClick={handleReset}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -535,6 +705,27 @@ export default function App() {
             </button>
           </div>
         </section>
+
+        {backupNotice && (
+          <div
+            data-print-hide="true"
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2 text-xs ${
+              backupNotice.type === 'error'
+                ? 'border-red-200 bg-red-50/70 text-red-900'
+                : 'border-teal-200 bg-teal-50/70 text-teal-950'
+            }`}
+          >
+            <span>{backupNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setBackupNotice(null)}
+              className="inline-flex items-center gap-1 font-medium hover:opacity-75 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Dismiss</span>
+            </button>
+          </div>
+        )}
 
         {/* Saved Scenarios Quick Strip (only shown if user saved custom scenarios) */}
         {savedScenarios.length > 0 && (
@@ -687,6 +878,16 @@ export default function App() {
               activeHeadcountMonth1={month1.activeHeadcount}
               month1Payroll={month1.payrollCost}
               month1NetMrrGrowthPct={ue.netMonthlyGrowthPct}
+              endingFounderOwnershipPct={summary.endingFounderOwnershipPct}
+              endingEsopPoolPct={summary.endingEsopPoolPct}
+              endingInvestorOwnershipPct={summary.endingInvestorOwnershipPct}
+              totalDilutionPct={summary.totalDilutionPct}
+              unconvertedSafeAtHorizon={summary.unconvertedSafeAtHorizon}
+              estimatedSafeOverhangDilutionPct={summary.estimatedSafeOverhangDilutionPct}
+              endingDebtAtHorizon={summary.endingDebtAtHorizon}
+              month12MarketingSpend={month12.marketingSpend}
+              frozenHiresCount={summary.frozenHireIds.length}
+              totalSalesCommissionsAtHorizon={summary.totalSalesCommissionsAtHorizon}
             />
           </div>
 
@@ -694,68 +895,321 @@ export default function App() {
           <div className="w-full flex-1 min-w-0 space-y-6">
             {activeTab === 'projections' && (
               <>
-                {/* Chart 1: Cash Balance & Runway Trajectory */}
+                {/* Chart 1: Cash Balance, Runway, Monte Carlo Risk Fan & BvA Variance */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6">
                   <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
                     <div>
                       <h1 className="text-lg font-semibold text-slate-900 text-balance">
-                        Cash Balance & Zero-Cash Runway
+                        {cashChartMode === 'trajectory'
+                          ? 'Cash Balance & Zero-Cash Runway'
+                          : cashChartMode === 'monte-carlo'
+                          ? 'Monte Carlo Runway Risk (P10–P50–P90 Cash Fan)'
+                          : 'Budget vs. Actuals & Rolling Re-Forecast'}
                       </h1>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Starting cash {formatCurrency(inputs.startingCash)} ·{' '}
-                        {summary.endingHeadcountAtHorizon} planned team members by Month{' '}
-                        {inputs.horizonMonths}
-                        {summary.actualsLastMonthIndex !== null
-                          ? ` · Actuals logged through M${summary.actualsLastMonthIndex}`
-                          : ''}
-                        {comparison ? ` · Dashed line: ${comparison.name}` : ''}
+                        {cashChartMode === 'trajectory' ? (
+                          <>
+                            Starting cash {formatCurrency(inputs.startingCash)} ·{' '}
+                            {summary.endingHeadcountAtHorizon} planned team members by Month{' '}
+                            {inputs.horizonMonths}
+                            {summary.actualsLastMonthIndex !== null
+                              ? ` · Actuals logged through M${summary.actualsLastMonthIndex}`
+                              : ''}
+                            {comparison ? ` · Dashed line: ${comparison.name}` : ''}
+                          </>
+                        ) : cashChartMode === 'monte-carlo' ? (
+                          <>
+                            240 simulated paths with ±{monteCarlo.growthStdDevPct}% growth & ±
+                            {monteCarlo.churnStdDevPct}% churn volatility ·{' '}
+                            <span className="font-mono font-semibold text-teal-800">
+                              {monteCarlo.survivalProbabilityPct.toFixed(0)}% survival odds
+                            </span>{' '}
+                            through M{inputs.horizonMonths}
+                          </>
+                        ) : (
+                          <>
+                            {summary.actualsLastMonthIndex !== null
+                              ? `Closed actuals through M${summary.actualsLastMonthIndex} vs. Original Formula Plan`
+                              : 'No closed actuals logged yet — load sample actuals or close a month in Monthly Ledger'}
+                          </>
+                        )}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-                      {summary.actualsLastMonthIndex !== null && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-0.5 w-4 bg-slate-900 inline-block" />
-                          Actuals
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 bg-teal-700 inline-block" />
-                        Forecast Cash
-                      </span>
-                      {comparison && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" />
-                          {comparison.name}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 border-t border-dashed border-red-600 inline-block" />
-                        $0 Zero Cash
-                      </span>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                        <button
+                          type="button"
+                          onClick={() => setCashChartMode('trajectory')}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            cashChartMode === 'trajectory'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Deterministic
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCashChartMode('monte-carlo')}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            cashChartMode === 'monte-carlo'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Monte Carlo ({monteCarlo.survivalProbabilityPct.toFixed(0)}%)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCashChartMode('bva')}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            cashChartMode === 'bva'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          BvA Variance
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <CashRunwayChart
-                    months={summary.months}
-                    startingCash={inputs.startingCash}
-                    zeroCashMonthIndex={summary.zeroCashMonthIndex}
-                    breakEvenMonthIndex={summary.breakEvenMonthIndex}
-                    compareMonths={comparison?.months}
-                    compareLabel={comparison?.name}
-                  />
+                  {cashChartMode === 'monte-carlo' && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                        <span>
+                          <span className="font-sans text-slate-500 mr-1.5">Survival Odds:</span>
+                          <strong
+                            className={
+                              monteCarlo.survivalProbabilityPct >= 80
+                                ? 'text-green-700'
+                                : monteCarlo.survivalProbabilityPct >= 55
+                                ? 'text-amber-700'
+                                : 'text-red-600'
+                            }
+                          >
+                            {monteCarlo.survivalProbabilityPct.toFixed(0)}%
+                          </strong>
+                        </span>
+                        <span>
+                          <span className="font-sans text-slate-500 mr-1.5">P10 / P50 / P90 Runway:</span>
+                          <strong className="text-slate-900">
+                            {monteCarlo.p10RunwayMonths !== null
+                              ? `${monteCarlo.p10RunwayMonths.toFixed(1)}m`
+                              : 'Alive'}{' '}
+                            /{' '}
+                            {monteCarlo.p50RunwayMonths !== null
+                              ? `${monteCarlo.p50RunwayMonths.toFixed(1)}m`
+                              : 'Alive'}{' '}
+                            /{' '}
+                            {monteCarlo.p90RunwayMonths !== null
+                              ? `${monteCarlo.p90RunwayMonths.toFixed(1)}m`
+                              : 'Alive'}
+                          </strong>
+                        </span>
+                        <span>
+                          <span className="font-sans text-slate-500 mr-1.5">P50 M{inputs.horizonMonths} Cash:</span>
+                          <strong className="text-slate-900">
+                            {formatCurrency(monteCarlo.p50EndingCash, true)}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-0.5 rounded-md bg-slate-200/70 p-0.5">
+                          {(
+                            [
+                              { id: 'calm', label: 'Calm' },
+                              { id: 'typical', label: 'Typical' },
+                              { id: 'volatile', label: 'Volatile' },
+                            ] as const
+                          ).map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setMcVolatility(v.id)}
+                              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                                mcVolatility === v.id
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {v.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMcSeed((s) => s + 1)}
+                          aria-label="Re-run Monte Carlo simulation"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Re-roll</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {cashChartMode === 'bva' && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center gap-1 rounded-md bg-slate-200/70 p-0.5">
+                        {(
+                          [
+                            { id: 'mrr', label: 'MRR' },
+                            { id: 'opex', label: 'Total OpEx' },
+                            { id: 'cash', label: 'Ending Cash' },
+                          ] as const
+                        ).map((metricOpt) => (
+                          <button
+                            key={metricOpt.id}
+                            type="button"
+                            onClick={() => setBvaMetric(metricOpt.id)}
+                            className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              bvaMetric === metricOpt.id
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {metricOpt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {summary.actualsLastMonthIndex === null && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sampleCsv = buildSampleActualsCsv(summary.months);
+                              const parsed = parseActualsCsv(
+                                sampleCsv,
+                                summary.months,
+                                inputs.startingMrr
+                              );
+                              if (Object.keys(parsed.suggestedOverrides).length > 0) {
+                                handleImportOverrides(parsed.suggestedOverrides);
+                              }
+                            }}
+                            className="rounded-md border border-teal-700 bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-900 hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Load Sample 4-Month Actuals
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('ledger')}
+                          className="font-medium text-teal-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Open Monthly Ledger →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {cashChartMode === 'trajectory' ? (
+                    <CashRunwayChart
+                      months={summary.months}
+                      startingCash={inputs.startingCash}
+                      zeroCashMonthIndex={summary.zeroCashMonthIndex}
+                      breakEvenMonthIndex={summary.breakEvenMonthIndex}
+                      compareMonths={comparison?.months}
+                      compareLabel={comparison?.name}
+                    />
+                  ) : cashChartMode === 'monte-carlo' ? (
+                    <CashMonteCarloChart
+                      bands={monteCarlo.bands}
+                      deterministicMonths={summary.months}
+                      startingCash={inputs.startingCash}
+                    />
+                  ) : (
+                    <ActualVsPlanChart months={summary.months} metric={bvaMetric} />
+                  )}
+
+                  <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                    {cashChartMode === 'trajectory' ? (
+                      <>
+                        {summary.actualsLastMonthIndex !== null && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0.5 w-4 bg-slate-900 inline-block" />
+                            Actuals
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-teal-700 inline-block" />
+                          Forecast Cash
+                        </span>
+                        {comparison && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" />
+                            {comparison.name}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 border-t border-dashed border-red-600 inline-block" />
+                          $0 Zero Cash
+                        </span>
+                      </>
+                    ) : cashChartMode === 'monte-carlo' ? (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 border-t-2 border-dashed border-green-600 inline-block" />
+                          P90 Upside
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-teal-700 inline-block" />
+                          P50 Median
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 border-t-2 border-dashed border-amber-600 inline-block" />
+                          P10 Downside
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-sky-200 inline-block" />
+                          P10–P90 Band (P25–P75 IQR darker)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-slate-900 inline-block" />
+                          Closed Actuals
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-teal-700 inline-block" />
+                          Rolling Re-Forecast
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" />
+                          Original Formula Plan
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </section>
 
-                {/* Chart 2: Burn Rate vs Gross Profit */}
+                {/* Default-Alive Goal-Seek Solver */}
+                <DefaultAliveSolver
+                  inputs={inputs}
+                  summary={summary}
+                  survivalProbabilityPct={monteCarlo.survivalProbabilityPct}
+                  onApplyPatch={patchInputs}
+                />
+
+                {/* Chart 2: Burn Rate vs Gross Profit & Department Breakdown */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6">
                   <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                     <div>
                       <h2 className="text-base font-semibold text-slate-900">
-                        Monthly Burn Rate & Gross Profit Crossover
+                        Monthly Burn Rate, Gross Profit & Department OpEx
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {burnChartMode === 'breakdown'
                           ? 'Stacked operating costs (Payroll + OpEx/S&M) vs. SaaS gross profit'
-                          : 'Monthly net cash burn (positive amber = cash burn, negative green = net profit)'}
+                          : burnChartMode === 'net-burn'
+                          ? 'Monthly net burn (positive amber = operating burn, negative green = net profit)'
+                          : 'Operating spend by department: Engineering, Product & Design, Go-to-Market, and Ops/Overhead'}
                       </p>
                     </div>
 
@@ -769,7 +1223,7 @@ export default function App() {
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        Costs vs. Gross Profit
+                        Costs vs. GP
                       </button>
                       <button
                         type="button"
@@ -780,12 +1234,27 @@ export default function App() {
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        Net Burn Curve
+                        Net Burn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBurnChartMode('department')}
+                        className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          burnChartMode === 'department'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        By Department
                       </button>
                     </div>
                   </div>
 
-                  <BurnAndRevenueChart months={summary.months} mode={burnChartMode} />
+                  {burnChartMode === 'department' ? (
+                    <DepartmentOpexChart months={summary.months} />
+                  ) : (
+                    <BurnAndRevenueChart months={summary.months} mode={burnChartMode} />
+                  )}
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
                     {burnChartMode === 'breakdown' ? (
@@ -803,7 +1272,7 @@ export default function App() {
                           Gross Profit ({inputs.grossMarginPct}% GM)
                         </span>
                       </div>
-                    ) : (
+                    ) : burnChartMode === 'net-burn' ? (
                       <div className="flex flex-wrap items-center gap-5">
                         <span className="inline-flex items-center gap-1.5">
                           <span className="h-2.5 w-2.5 rounded-xs bg-amber-600 inline-block" />
@@ -814,43 +1283,125 @@ export default function App() {
                           Net Cash Surplus (Profitable)
                         </span>
                       </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-4">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-slate-800 inline-block" />
+                          Engineering
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-sky-600 inline-block" />
+                          Product
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-teal-700 inline-block" />
+                          GTM + S&M + Comm
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-slate-300 inline-block" />
+                          Ops & Overhead
+                        </span>
+                      </div>
                     )}
                     <button
                       type="button"
                       onClick={() => setActiveTab('hiring')}
                       className="font-medium text-teal-700 hover:underline cursor-pointer"
                     >
-                      Adjust {inputs.hires.filter((h) => h.enabled).length} hiring roles →
+                      Adjust {inputs.hires.filter((h) => h.enabled).length} hiring roles
+                      {summary.frozenHireIds.length > 0
+                        ? ` (${summary.frozenHireIds.length} frozen by floor)`
+                        : ''}{' '}
+                      →
                     </button>
                   </div>
                 </section>
 
-                {/* Chart 3: MRR Growth & Headcount Ramp */}
+                {/* Chart 3: MRR Growth & Monthly MRR Bridge */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6">
                   <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                     <div>
                       <h2 className="text-base font-semibold text-slate-900">
-                        MRR Trajectory & Headcount Scaling
+                        {mrrChartMode === 'trajectory'
+                          ? 'MRR Trajectory & Headcount Scaling'
+                          : 'Monthly MRR Bridge (New, GTM, Expansion & Churn)'}
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {formatCurrency(inputs.startingMrr)} starting MRR compounding at{' '}
-                        {ue.netMonthlyGrowthPct.toFixed(1)}% net MoM ({inputs.mrrGrowthRatePct}%
-                        new + {inputs.expansionRatePct}% exp - {inputs.monthlyChurnPct}% churn)
+                        {mrrChartMode === 'trajectory'
+                          ? `${formatCurrency(inputs.startingMrr)} starting MRR compounding at ${ue.netMonthlyGrowthPct.toFixed(1)}% net MoM`
+                          : 'Stacked monthly MRR additions vs. churned MRR with Net New MRR trend line'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-4 text-xs text-slate-600">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 bg-sky-600 inline-block" />
-                        Ending MRR
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-600 inline-block" />
-                        Team Headcount
-                      </span>
+
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setMrrChartMode('trajectory')}
+                        className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          mrrChartMode === 'trajectory'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        MRR & Headcount
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMrrChartMode('bridge')}
+                        className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          mrrChartMode === 'bridge'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Monthly MRR Bridge
+                      </button>
                     </div>
                   </div>
 
-                  <MrrAndHeadcountChart months={summary.months} />
+                  {mrrChartMode === 'trajectory' ? (
+                    <MrrAndHeadcountChart months={summary.months} />
+                  ) : (
+                    <MrrBridgeChart months={summary.months} />
+                  )}
+
+                  <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                    {mrrChartMode === 'trajectory' ? (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-sky-600 inline-block" />
+                          Ending MRR
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-600 inline-block" />
+                          Team Headcount
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-teal-700 inline-block" />
+                          Organic New
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-sky-600 inline-block" />
+                          GTM Spend & Reps
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-green-600 inline-block" />
+                          Expansion
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-xs bg-red-600 inline-block" />
+                          Churned MRR
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-slate-900 inline-block" />
+                          Net New MRR
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </section>
 
                 {/* Inline Unit Economics & Sensitivity Preview */}
@@ -867,6 +1418,11 @@ export default function App() {
             {activeTab === 'hiring' && (
               <HiringPlan
                 hires={inputs.hires}
+                resolvedHireStartMonths={summary.resolvedHireStartMonths}
+                frozenHireIds={summary.frozenHireIds}
+                delayedHireIds={summary.delayedHireIds}
+                hiringCashFloorEnabled={inputs.hiringCashFloorEnabled}
+                hiringCashFloor={inputs.hiringCashFloor}
                 horizonMonths={inputs.horizonMonths}
                 startYear={inputs.startYear}
                 startMonth={inputs.startMonth}
@@ -874,6 +1430,9 @@ export default function App() {
                 gtmLinkEnabled={inputs.gtmLinkEnabled}
                 gtmRampMonths={inputs.gtmRampMonths}
                 onUpdateHires={handleUpdateHires}
+                onToggleCashFloor={(enabled) =>
+                  patchInputs({ hiringCashFloorEnabled: enabled })
+                }
               />
             )}
 
@@ -889,15 +1448,24 @@ export default function App() {
 
             {activeTab === 'ledger' && (
               <MonthlyLedger
+                inputs={inputs}
+                summary={summary}
                 months={summary.months}
+                startingMrr={inputs.startingMrr}
+                monthlyChurnPct={inputs.monthlyChurnPct}
+                expansionRatePct={inputs.expansionRatePct}
                 breakEvenMonthIndex={summary.breakEvenMonthIndex}
                 zeroCashMonthIndex={summary.zeroCashMonthIndex}
                 monthOverrides={inputs.monthOverrides}
+                monthlyCloseState={inputs.monthlyCloseState || createDefaultCloseState(1)}
                 actualsLastMonthIndex={summary.actualsLastMonthIndex}
                 cashVarianceVsPlan={summary.cashVarianceVsPlan}
                 mrrVarianceVsPlan={summary.mrrVarianceVsPlan}
                 onUpdateOverride={handleUpdateOverride}
+                onImportOverrides={handleImportOverrides}
                 onClearAllOverrides={handleClearAllOverrides}
+                onUpdateCloseState={(monthlyCloseState) => patchInputs({ monthlyCloseState })}
+                onApplyReforecast={(patch) => patchInputs(patch)}
               />
             )}
 
@@ -905,8 +1473,28 @@ export default function App() {
               <BoardView
                 inputs={inputs}
                 summary={summary}
+                survivalProbabilityPct={monteCarlo.survivalProbabilityPct}
+                savedScenarios={savedScenarios}
                 onCopyShareLink={handleCopyShareLink}
                 shareCopied={shareCopied}
+                onUpdateStress={(boardStress) => patchInputs({ boardStress })}
+                onAddSizedRaise={(evt) =>
+                  setInputs((prev) => ({
+                    ...prev,
+                    cashEvents: [...prev.cashEvents, evt],
+                  }))
+                }
+                onLoadScenario={(newInputs) => setInputs(newInputs)}
+                onSaveSnapshot={(name, newInputs) => {
+                  const entry = {
+                    id: `saved-${Date.now()}`,
+                    name,
+                    savedAt: new Date().toISOString(),
+                    inputs: newInputs,
+                  };
+                  setSavedScenarios((prev) => [entry, ...prev]);
+                  setInputs(newInputs);
+                }}
               />
             )}
           </div>

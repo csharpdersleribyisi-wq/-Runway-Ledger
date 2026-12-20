@@ -1,5 +1,7 @@
 export type Department = 'Engineering' | 'Product & Design' | 'Go-to-Market' | 'Operations';
 
+export type HireTriggerType = 'month' | 'mrr';
+
 export interface PlannedHire {
   id: string;
   role: string;
@@ -7,11 +9,13 @@ export interface PlannedHire {
   annualSalary: number;
   count: number;
   startMonth: number; // 1-indexed relative to model start
+  triggerType?: HireTriggerType; // 'month' (default) or 'mrr' milestone
+  mrrTriggerThreshold?: number; // MRR ($) required before this hire starts
   enabled: boolean;
   monthlyNewMrrQuota?: number; // Optional new MRR generated per person at full ramp
 }
 
-export type CashEventType = 'raise' | 'inflow' | 'outflow';
+export type CashEventType = 'raise' | 'safe' | 'debt' | 'inflow' | 'outflow';
 
 export interface CashEvent {
   id: string;
@@ -20,6 +24,13 @@ export interface CashEvent {
   amount: number;
   month: number; // 1-indexed
   enabled: boolean;
+  preMoneyValuation?: number; // Optional pre-money valuation ($) for priced equity raises
+  esopPoolTargetPct?: number; // Post-round target ESOP pool % for priced equity raises
+  valuationCap?: number; // Post-money valuation cap ($) for SAFE notes
+  safeDiscountPct?: number; // Discount % for SAFE conversion at next priced round
+  interestRatePct?: number; // Annual interest rate (%) for venture debt
+  termMonths?: number; // Total repayment term in months for venture debt
+  interestOnlyMonths?: number; // Interest-only months before principal amortization
 }
 
 export interface MonthOverride {
@@ -30,30 +41,66 @@ export interface MonthOverride {
   note?: string;
 }
 
+export interface MonthlyCloseChecklistItem {
+  id: string;
+  label: string;
+  completed: boolean;
+}
+
+export interface MonthlyCloseState {
+  closeMonthIndex: number;
+  checklist: MonthlyCloseChecklistItem[];
+  lastClosedAt?: string;
+}
+
+export interface BoardStressConfig {
+  downsideGrowthDeltaPct: number;
+  downsideChurnDeltaPct: number;
+  upsideGrowthDeltaPct: number;
+  upsideChurnDeltaPct: number;
+}
+
 export interface ModelInputs {
   scenarioName: string;
   startYear: number;
   startMonth: number; // 1..12
   horizonMonths: 24 | 36;
   startingCash: number;
+  startingFounderOwnershipPct: number; // Founder ownership % at model start
+  startingEsopPoolPct: number; // Starting unallocated + allocated ESOP option pool %
   startingMrr: number;
   arpu: number;
   mrrGrowthRatePct: number; // Organic / baseline gross new MRR % per month
   annualGrowthDecayPct: number; // Annual percentage point taper on organic growth rate
   expansionRatePct: number; // Existing customer expansion % per month
   monthlyChurnPct: number; // Revenue churn % per month
+  segmentedRevenueEnabled: boolean; // Split Self-Serve vs Enterprise revenue tiers
+  enterpriseSharePct: number; // % of revenue/GTM mix in Enterprise tier
+  enterpriseArpu: number; // Monthly ARPU ($) for Enterprise customers
+  enterpriseChurnPct: number; // Monthly churn (%) for Enterprise tier
+  enterpriseSalesCycleMonths: number; // Sales cycle lag (months) before Enterprise MRR bills
   grossMarginPct: number; // %
   annualPrepaySharePct: number; // % of customers paying 12 months upfront annually
   annualDiscountPct: number; // % discount offered on annual upfront contracts
   baseMonthlyOpex: number; // Non-payroll fixed costs (infra, SaaS, legal)
   variableOpexPerHead: number; // Per-employee monthly seats/tooling/laptops
-  monthlyMarketingSpend: number; // S&M spend
+  monthlyMarketingSpend: number; // Minimum monthly S&M floor ($)
+  marketingPctOfMrr: number; // Dynamic S&M scaling as % of beginning MRR (0 = flat floor only)
+  hiringCashFloorEnabled: boolean; // Freeze unstarted hires when cash falls below floor
+  hiringCashFloor: number; // Minimum cash balance required to onboard new hires ($)
   payrollBurdenPct: number; // Taxes & benefits % on top of base salary
+  annualSalaryRaisePct: number; // Annual merit/COLA salary raise % applied every 12 months
+  salesCommissionPct: number; // Variable sales commission % paid on new ARR booked
   cac: number; // Assumed Customer Acquisition Cost ($)
   gtmLinkEnabled: boolean; // Link marketing spend & GTM quota hires to New MRR
   gtmRampMonths: number; // Months for a new GTM hire to reach 100% quota
+  usageBillingEnabled: boolean; // Enable metered usage-based billing / overage revenue
+  usageShareOfMrrPct: number; // % of recurring MRR driven by metered consumption
+  usageGrowthRatePct: number; // Monthly growth rate (%) of usage-based overage
+  boardStress: BoardStressConfig;
   cashEvents: CashEvent[];
   monthOverrides: Record<number, MonthOverride>;
+  monthlyCloseState?: MonthlyCloseState;
   hires: PlannedHire[];
   // Legacy optional fields kept only for migration from v1 snapshots
   plannedRaiseAmount?: number;
@@ -76,6 +123,9 @@ export interface MonthlyProjection {
   churnedMrr: number;
   netNewMrr: number;
   endingMrr: number;
+  usageMrr: number; // Metered usage / consumption overage MRR this month
+  selfServeEndingMrr: number;
+  enterpriseEndingMrr: number;
   baselineEndingMrr: number;
   arr: number;
   cashCollected: number; // Actual cash collected (reflecting annual prepay vs monthly billing)
@@ -84,16 +134,30 @@ export interface MonthlyProjection {
   cogs: number;
   activeHeadcount: number;
   payrollCost: number;
+  salaryRaiseCostDelta: number; // Incremental payroll above Year-1 base salaries due to annual raises
+  departmentPayroll: Record<Department, number>;
+  frozenHiresCount: number;
   fixedOpex: number;
   variableOpex: number;
   marketingSpend: number;
+  salesCommissionCost: number; // Variable commission expense on new ARR booked this month
   totalOpex: number;
+  baselineTotalOpex: number; // Formula OpEx without manual actuals/overrides
   totalExpenses: number; // cogs + totalOpex
   netBurn: number; // Operating net burn: totalOpex - grossProfit
   netCashBurn: number; // Cash-basis net burn after annual prepay timing
-  capitalInjection: number; // Net of raises, one-off inflows, and one-off outflows
+  capitalInjection: number; // Net of raises, SAFEs, debt drawdowns, inflows, and one-off outflows
+  debtService: number; // Total monthly venture debt payment (principal + interest)
+  debtPrincipalPaid: number;
+  debtInterestPaid: number;
+  endingDebtBalance: number; // Remaining venture debt principal at end of month
+  roundDilutionPct: number; // Dilution % from priced equity raises + converted SAFEs + ESOP top-up this month
+  founderOwnershipPct: number; // Cumulative founder ownership % at end of month
+  esopPoolPct: number; // Cumulative ESOP option pool % at end of month
+  investorOwnershipPct: number; // Cumulative investor ownership % at end of month
+  unconvertedSafeAmount: number; // Outstanding SAFE principal awaiting a priced round
   eventsThisMonth: CashEvent[];
-  netCashFlow: number; // -netBurn + capitalInjection
+  netCashFlow: number; // -netCashBurn + capitalInjection - debtService
   isBreakEven: boolean;
   isZeroCash: boolean;
   isActual: boolean;
@@ -135,10 +199,101 @@ export interface ModelSummary {
   endingMrrAtHorizon: number;
   endingArrAtHorizon: number;
   endingHeadcountAtHorizon: number;
+  endingFounderOwnershipPct: number;
+  endingEsopPoolPct: number;
+  endingInvestorOwnershipPct: number;
+  totalInvestorPreferenceAmount: number;
+  totalDilutionPct: number;
+  unconvertedSafeAtHorizon: number;
+  estimatedSafeOverhangDilutionPct: number;
+  endingDebtAtHorizon: number;
+  totalDebtServiceAtHorizon: number;
+  totalCapitalRaised: number;
+  blendedArpu: number;
+  blendedMonthlyChurnPct: number;
+  selfServeMrrAtHorizon: number;
+  enterpriseMrrAtHorizon: number;
+  resolvedHireStartMonths: Record<string, number | null>;
+  frozenHireIds: string[];
+  delayedHireIds: string[];
   actualsLastMonthIndex: number | null;
   cashVarianceVsPlan: number | null;
   mrrVarianceVsPlan: number | null;
+  opexVarianceVsPlan: number | null;
+  totalSalesCommissionsAtHorizon: number;
   unitEconomics: UnitEconomics;
+}
+
+export interface RollingReforecastResult {
+  closedMonthsCount: number;
+  lastClosedMonthIndex: number | null;
+  trailingImpliedOrganicGrowthPct: number | null;
+  trailingOpexRatio: number | null;
+  recommendedGrowthPct: number;
+  recommendedBaseOpex: number;
+  recommendedMarketingFloor: number;
+  originalPlanRunwayMonths: number | null;
+  originalPlanEndingArr: number;
+  originalPlanEndingCash: number;
+  reforecastRunwayMonths: number | null;
+  reforecastBreakEvenMonth: number | null;
+  reforecastEndingArr: number;
+  reforecastEndingCash: number;
+}
+
+export interface ExitWaterfallRow {
+  exitValuation: number;
+  debtPayoff: number;
+  equityProceeds: number;
+  investorPreferenceUsed: boolean;
+  foundersPayout: number;
+  esopPayout: number;
+  investorsPayout: number;
+  founderShareOfProceedsPct: number;
+}
+
+export interface MonteCarloMonthBand {
+  monthIndex: number;
+  dateLabel: string;
+  shortDateLabel: string;
+  p10Cash: number;
+  p25Cash: number;
+  p50Cash: number;
+  p75Cash: number;
+  p90Cash: number;
+  p10Mrr: number;
+  p50Mrr: number;
+  p90Mrr: number;
+  survivalRatePct: number; // % of trials with cash > 0 in month m
+}
+
+export interface MonteCarloResult {
+  trials: number;
+  growthStdDevPct: number;
+  churnStdDevPct: number;
+  survivalProbabilityPct: number; // % of trials surviving entire horizon with cash > 0
+  defaultAliveProbabilityPct: number; // % of trials surviving AND reaching break-even in horizon
+  p10RunwayMonths: number | null;
+  p50RunwayMonths: number | null;
+  p90RunwayMonths: number | null;
+  p10EndingCash: number;
+  p50EndingCash: number;
+  p90EndingCash: number;
+  p10EndingArr: number;
+  p50EndingArr: number;
+  p90EndingArr: number;
+  bands: MonteCarloMonthBand[];
+}
+
+export interface DefaultAliveSolverResult {
+  isAlreadyDefaultAlive: boolean;
+  growthNeededPct: number | null; // Target mrrGrowthRatePct
+  growthDeltaPct: number | null;
+  churnNeededPct: number | null; // Target monthlyChurnPct
+  churnDeltaPct: number | null;
+  opexCutNeededPct: number | null; // % reduction across baseOpex, variableOpex, marketingSpend
+  opexMonthlySavings: number | null;
+  bridgeCashNeeded: number | null; // Minimum additional cash at M2 to bridge to break-even
 }
 
 export interface ScenarioPreset {
