@@ -1,5 +1,6 @@
-import React from 'react';
-import { ModelInputs } from '../types/model';
+import React, { useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { CashEvent, CashEventType, ModelInputs } from '../types/model';
 import { formatCurrency, formatMonthYear } from '../lib/formatters';
 
 interface SliderFieldProps {
@@ -84,6 +85,7 @@ interface ControlsSidebarProps {
   onChange: (patch: Partial<ModelInputs>) => void;
   activeHeadcountMonth1: number;
   month1Payroll: number;
+  month1NetMrrGrowthPct: number;
 }
 
 export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
@@ -91,21 +93,70 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
   onChange,
   activeHeadcountMonth1,
   month1Payroll,
+  month1NetMrrGrowthPct,
 }) => {
-  const netMrrGrowth =
-    inputs.mrrGrowthRatePct + inputs.expansionRatePct - inputs.monthlyChurnPct;
-  const raiseDateLabel = formatMonthYear(
-    inputs.startYear,
-    inputs.startMonth,
-    inputs.plannedRaiseMonth - 1
-  ).full;
+  const [showAddEvent, setShowAddEvent] = useState(false);
+  const [evtLabel, setEvtLabel] = useState('');
+  const [evtType, setEvtType] = useState<CashEventType>('raise');
+  const [evtAmount, setEvtAmount] = useState(500000);
+  const [evtMonth, setEvtMonth] = useState(12);
+
+  const paidNewMrrMonthly =
+    inputs.gtmLinkEnabled && inputs.cac > 0
+      ? (inputs.monthlyMarketingSpend / inputs.cac) * inputs.arpu
+      : 0;
+
+  const handleAddEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    const defaultLabel =
+      evtType === 'raise'
+        ? 'Planned Equity Raise'
+        : evtType === 'inflow'
+        ? 'Grant / Tax Credit'
+        : 'One-Time Cash Outflow';
+    const created: CashEvent = {
+      id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      label: evtLabel.trim() || defaultLabel,
+      type: evtType,
+      amount: Math.max(0, evtAmount),
+      month: Math.max(1, Math.min(inputs.horizonMonths, Math.round(evtMonth))),
+      enabled: true,
+    };
+    onChange({ cashEvents: [...inputs.cashEvents, created] });
+    setEvtLabel('');
+    setShowAddEvent(false);
+  };
+
+  const toggleEvent = (id: string) => {
+    onChange({
+      cashEvents: inputs.cashEvents.map((ev) =>
+        ev.id === id ? { ...ev, enabled: !ev.enabled } : ev
+      ),
+    });
+  };
+
+  const updateEventMonth = (id: string, month: number) => {
+    onChange({
+      cashEvents: inputs.cashEvents.map((ev) =>
+        ev.id === id
+          ? { ...ev, month: Math.max(1, Math.min(inputs.horizonMonths, month)) }
+          : ev
+      ),
+    });
+  };
+
+  const removeEvent = (id: string) => {
+    onChange({ cashEvents: inputs.cashEvents.filter((ev) => ev.id !== id) });
+  };
+
+  const sortedEvents = [...inputs.cashEvents].sort((a, b) => a.month - b.month);
 
   return (
     <aside className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
-      {/* Section 1: Capital */}
+      {/* Section 1: Capital & Cash Events */}
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">Capital & Horizon</h2>
+          <h2 className="text-sm font-semibold text-slate-900">Capital & Cash Events</h2>
           <span className="text-xs text-slate-500 font-mono tabular-nums">
             Start {formatMonthYear(inputs.startYear, inputs.startMonth, 0).short}
           </span>
@@ -122,53 +173,149 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
           onChange={(v) => onChange({ startingCash: v })}
         />
 
-        <div className="pt-1 space-y-3">
-          <SliderField
-            id="plannedRaiseAmount"
-            label="Planned Raise / Bridge"
-            value={inputs.plannedRaiseAmount}
-            min={0}
-            max={5000000}
-            step={50000}
-            unit="currency"
-            hint={
-              inputs.plannedRaiseAmount > 0
-                ? `Injected in Month ${inputs.plannedRaiseMonth} (${raiseDateLabel})`
-                : 'Optional future equity or bridge injection'
-            }
-            onChange={(v) => onChange({ plannedRaiseAmount: v })}
-          />
+        {/* Multi-event Capital Rounds & One-off Inflows/Outflows */}
+        <div className="pt-1 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-700">
+              Raises & One-Off Cash Events ({inputs.cashEvents.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAddEvent((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-800 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{showAddEvent ? 'Close' : 'Add Event'}</span>
+            </button>
+          </div>
 
-          {inputs.plannedRaiseAmount > 0 && (
-            <SliderField
-              id="plannedRaiseMonth"
-              label="Raise Arrival Month"
-              value={inputs.plannedRaiseMonth}
-              min={1}
-              max={inputs.horizonMonths}
-              step={1}
-              hint={`Target close: ${raiseDateLabel}`}
-              onChange={(v) =>
-                onChange({
-                  plannedRaiseMonth: Math.max(1, Math.min(inputs.horizonMonths, Math.round(v))),
-                })
-              }
-            />
+          {showAddEvent && (
+            <form
+              onSubmit={handleAddEvent}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs"
+            >
+              <input
+                type="text"
+                placeholder="e.g. Seed Extension or R&D Refund"
+                value={evtLabel}
+                onChange={(e) => setEvtLabel(e.target.value)}
+                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  value={evtType}
+                  aria-label="Cash event type"
+                  onChange={(e) => {
+                    const nextType = e.target.value as CashEventType;
+                    setEvtType(nextType);
+                    if (nextType === 'outflow' && evtAmount === 500000) setEvtAmount(35000);
+                    if (nextType === 'inflow' && evtAmount === 500000) setEvtAmount(75000);
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-teal-700 focus:outline-none"
+                >
+                  <option value="raise">Raise (+)</option>
+                  <option value="inflow">Inflow (+)</option>
+                  <option value="outflow">Outflow (-)</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  step={5000}
+                  value={evtAmount}
+                  aria-label="Event dollar amount"
+                  onChange={(e) => setEvtAmount(Math.max(0, Number(e.target.value) || 0))}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={inputs.horizonMonths}
+                  value={evtMonth}
+                  aria-label="Event month"
+                  onChange={(e) => setEvtMonth(Math.max(1, Number(e.target.value) || 1))}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-md bg-teal-700 py-1.5 text-xs font-medium text-white hover:bg-teal-800 cursor-pointer"
+              >
+                Add Cash Event
+              </button>
+            </form>
+          )}
+
+          {sortedEvents.length === 0 ? (
+            <p className="text-[11px] text-slate-400">
+              No raises or one-off cash events scheduled.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {sortedEvents.map((evt) => (
+                <div
+                  key={evt.id}
+                  className={`flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs ${
+                    evt.enabled ? 'bg-slate-50/60' : 'bg-slate-50/30 opacity-55'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={evt.enabled}
+                      onChange={() => toggleEvent(evt.id)}
+                      aria-label={`Toggle ${evt.label}`}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700 cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-800">{evt.label}</div>
+                      <div
+                        className={`font-mono text-[11px] tabular-nums ${
+                          evt.type === 'outflow' ? 'text-amber-700' : 'text-sky-700'
+                        }`}
+                      >
+                        {evt.type === 'outflow' ? '-' : '+'}
+                        {formatCurrency(evt.amount, true)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] text-slate-400 font-mono">M</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={inputs.horizonMonths}
+                      value={evt.month}
+                      aria-label={`Month for ${evt.label}`}
+                      onChange={(e) => updateEventMonth(evt.id, Number(e.target.value) || 1)}
+                      className="w-11 rounded border border-slate-200 bg-white px-1 py-0.5 text-right font-mono text-[11px] text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeEvent(evt.id)}
+                      aria-label={`Remove ${evt.label}`}
+                      className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>
 
-      {/* Section 2: Revenue & Growth */}
+      {/* Section 2: Dynamic MRR Growth & Churn */}
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">MRR Growth & Churn</h2>
           <span
             className={`text-xs font-mono tabular-nums font-medium ${
-              netMrrGrowth >= 0 ? 'text-teal-700' : 'text-red-600'
+              month1NetMrrGrowthPct >= 0 ? 'text-teal-700' : 'text-red-600'
             }`}
           >
-            {netMrrGrowth >= 0 ? '+' : ''}
-            {netMrrGrowth.toFixed(1)}% net MoM
+            {month1NetMrrGrowthPct >= 0 ? '+' : ''}
+            {month1NetMrrGrowthPct.toFixed(1)}% M1 net
           </span>
         </div>
 
@@ -185,13 +332,25 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
 
         <SliderField
           id="mrrGrowthRatePct"
-          label="Gross New MRR Growth / mo"
+          label="Organic New MRR Growth / mo"
           value={inputs.mrrGrowthRatePct}
           min={0}
-          max={30}
+          max={25}
           step={0.5}
           unit="percent"
           onChange={(v) => onChange({ mrrGrowthRatePct: v })}
+        />
+
+        <SliderField
+          id="annualGrowthDecayPct"
+          label="Annual Growth Decay (Taper)"
+          value={inputs.annualGrowthDecayPct}
+          min={0}
+          max={5}
+          step={0.25}
+          unit="percent"
+          hint="Reduces organic growth rate each year as revenue scales"
+          onChange={(v) => onChange({ annualGrowthDecayPct: v })}
         />
 
         <SliderField
@@ -228,9 +387,20 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
         />
       </div>
 
-      {/* Section 3: Unit Economics Drivers */}
+      {/* Section 3: GTM Linking & Unit Economics */}
       <div className="p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-900">Unit Economics Inputs</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">GTM & Unit Economics</h2>
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={inputs.gtmLinkEnabled}
+              onChange={(e) => onChange({ gtmLinkEnabled: e.target.checked })}
+              className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700 cursor-pointer"
+            />
+            <span>Link GTM to MRR</span>
+          </label>
+        </div>
 
         <SliderField
           id="arpu"
@@ -251,8 +421,26 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
           max={10000}
           step={50}
           unit="currency"
+          hint={
+            inputs.gtmLinkEnabled
+              ? `Paid S&M adds +${formatCurrency(paidNewMrrMonthly)}/mo new MRR`
+              : 'Enable "Link GTM to MRR" to drive paid acquisition from S&M'
+          }
           onChange={(v) => onChange({ cac: v })}
         />
+
+        {inputs.gtmLinkEnabled && (
+          <SliderField
+            id="gtmRampMonths"
+            label="GTM Rep Ramp Period (Months)"
+            value={inputs.gtmRampMonths}
+            min={1}
+            max={6}
+            step={1}
+            hint="Months for new quota-carrying hires to reach 100% MRR quota"
+            onChange={(v) => onChange({ gtmRampMonths: Math.max(1, Math.round(v)) })}
+          />
+        )}
       </div>
 
       {/* Section 4: Operating Expenses */}
@@ -272,8 +460,20 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
           max={100000}
           step={500}
           unit="currency"
-          hint="Cloud hosting, software, legal, accounting, office"
+          hint="Cloud hosting, legal, accounting, core tools"
           onChange={(v) => onChange({ baseMonthlyOpex: v })}
+        />
+
+        <SliderField
+          id="variableOpexPerHead"
+          label="Variable OpEx / Employee / mo"
+          value={inputs.variableOpexPerHead}
+          min={0}
+          max={2000}
+          step={50}
+          unit="currency"
+          hint="SaaS seats, laptops, travel & T&E scaling with headcount"
+          onChange={(v) => onChange({ variableOpexPerHead: v })}
         />
 
         <SliderField

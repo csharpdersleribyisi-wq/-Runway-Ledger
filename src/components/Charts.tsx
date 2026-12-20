@@ -53,8 +53,28 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const { minVal, maxVal, ticks, yFor, xFor, areaPath, linePath, comparePath } = useMemo(() => {
+  const hasAnyActuals = useMemo(
+    () => months.some((m) => m.isActual || m.hasOverride),
+    [months]
+  );
+
+  const {
+    minVal,
+    ticks,
+    yFor,
+    xFor,
+    areaPath,
+    linePath,
+    actualSegmentPath,
+    planBaselinePath,
+    comparePath,
+  } = useMemo(() => {
     const cashValues = [startingCash, ...months.map((m) => m.endingCash)];
+    if (hasAnyActuals) {
+      for (const m of months) {
+        cashValues.push(m.baselineEndingCash);
+      }
+    }
     if (compareMonths) {
       for (const cm of compareMonths) {
         cashValues.push(cm.endingCash);
@@ -74,13 +94,38 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
       return pad.left + (idx / (months.length - 1)) * plotW;
     };
 
-    const pts = months.map((m, i) => ({ x: xFn(i), y: yFn(m.endingCash) }));
-    const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const pts = months.map((m, i) => ({ x: xFn(i), y: yFn(m.endingCash), m }));
+    const line = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
     const zeroY = yFn(0);
     const area =
       pts.length > 0
         ? `${line} L ${pts[pts.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`
         : '';
+
+    // Highlight contiguous actuals/override path up to last actual month
+    let lastActualIdx = -1;
+    pts.forEach((p, i) => {
+      if (p.m.isActual || p.m.hasOverride) {
+        lastActualIdx = i;
+      }
+    });
+    const actualPts = lastActualIdx >= 0 ? pts.slice(0, lastActualIdx + 1) : [];
+    const actualPath =
+      actualPts.length > 1
+        ? actualPts
+            .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(' ')
+        : '';
+
+    let baselinePlan = '';
+    if (hasAnyActuals && !compareMonths) {
+      const bPts = months.map((m, i) => ({ x: xFn(i), y: yFn(m.baselineEndingCash) }));
+      baselinePlan = bPts
+        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+        .join(' ');
+    }
 
     let comp = '';
     if (compareMonths && compareMonths.length > 0) {
@@ -95,15 +140,16 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
 
     return {
       minVal: scale.min,
-      maxVal: scale.max,
       ticks: scale.ticks,
       yFor: yFn,
       xFor: xFn,
       areaPath: area,
       linePath: line,
+      actualSegmentPath: actualPath,
+      planBaselinePath: baselinePlan,
       comparePath: comp,
     };
-  }, [months, startingCash, compareMonths, plotH, plotW, pad.left, pad.top]);
+  }, [months, startingCash, compareMonths, hasAnyActuals, plotH, plotW, pad.left, pad.top]);
 
   const zeroY = yFor(0);
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
@@ -176,9 +222,18 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
           );
         })}
 
-        {/* Area & Main Cash Curve */}
+        {/* Area & Main Cash Curves */}
         <g clipPath="url(#plotAreaClip)">
           <path d={areaPath} fill="url(#cashAreaGrad)" />
+          {planBaselinePath && (
+            <path
+              d={planBaselinePath}
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth="1.75"
+              strokeDasharray="4 4"
+            />
+          )}
           {comparePath && (
             <path
               d={comparePath}
@@ -196,27 +251,58 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
             strokeLinejoin="round"
             strokeLinecap="round"
           />
+          {actualSegmentPath && (
+            <path
+              d={actualSegmentPath}
+              fill="none"
+              stroke="#0f172a"
+              strokeWidth="3"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          )}
         </g>
 
-        {/* Capital injection markers */}
+        {/* Actuals / Override verified dots */}
         {months.map((m, i) =>
-          m.capitalInjection > 0 ? (
-            <g key={`raise-${m.monthIndex}`}>
+          m.isActual || m.hasOverride ? (
+            <circle
+              key={`act-${m.monthIndex}`}
+              cx={xFor(i)}
+              cy={yFor(m.endingCash)}
+              r={3.5}
+              fill="#0f172a"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+            />
+          ) : null
+        )}
+
+        {/* Cash Event markers (Raises, Inflows, Outflows) */}
+        {months.map((m, i) =>
+          m.capitalInjection !== 0 ? (
+            <g key={`evt-${m.monthIndex}`}>
               <circle
                 cx={xFor(i)}
                 cy={yFor(m.endingCash)}
                 r={5}
-                fill="#0284c7"
+                fill={m.capitalInjection > 0 ? '#0284c7' : '#d97706'}
                 stroke="#ffffff"
                 strokeWidth={2}
               />
               <text
-                x={Math.min(xFor(i), pad.left + plotW - 60)}
-                y={Math.max(pad.top + 14, yFor(m.endingCash) - 10)}
+                x={Math.min(Math.max(pad.left + 32, xFor(i)), pad.left + plotW - 42)}
+                y={
+                  m.capitalInjection > 0
+                    ? Math.max(pad.top + 14, yFor(m.endingCash) - 10)
+                    : Math.min(pad.top + plotH - 8, yFor(m.endingCash) + 16)
+                }
                 textAnchor="middle"
-                className="text-[10px] font-mono font-semibold fill-sky-700"
+                className={`text-[10px] font-mono font-semibold ${
+                  m.capitalInjection > 0 ? 'fill-sky-700' : 'fill-amber-700'
+                }`}
               >
-                +{formatCurrency(m.capitalInjection, true)}
+                {formatSignedCurrency(m.capitalInjection, true)}
               </text>
             </g>
           ) : null
@@ -337,7 +423,13 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
               cx={xFor(hoverIdx)}
               cy={yFor(hovered.endingCash)}
               r={5}
-              fill={hovered.endingCash <= 0 ? '#dc2626' : '#0f766e'}
+              fill={
+                hovered.endingCash <= 0
+                  ? '#dc2626'
+                  : hovered.isActual || hovered.hasOverride
+                  ? '#0f172a'
+                  : '#0f766e'
+              }
               stroke="#ffffff"
               strokeWidth={2}
             />
@@ -364,7 +456,7 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
       {/* Floating Tooltip */}
       {hoverIdx !== null && hovered && (
         <div
-          className="pointer-events-none absolute top-2 z-10 w-56 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          className="pointer-events-none absolute top-2 z-10 w-60 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
           style={{
             left: hoverIdx > months.length * 0.65 ? undefined : '80px',
             right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
@@ -372,9 +464,12 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-1.5 mb-2">
             <span className="font-semibold text-slate-900">
-              Month {hovered.monthIndex} · {hovered.dateLabel}
+              M{hovered.monthIndex} · {hovered.dateLabel}
             </span>
-            <span className="font-mono text-slate-500">{hovered.activeHeadcount} HC</span>
+            <span className="font-mono text-[11px] text-slate-500">
+              {hovered.isActual ? 'Actual' : hovered.hasOverride ? 'Edited' : 'Forecast'} ·{' '}
+              {hovered.activeHeadcount} HC
+            </span>
           </div>
           <div className="space-y-1 font-mono tabular-nums">
             <div className="flex justify-between">
@@ -401,12 +496,30 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
               <span className="font-sans text-slate-500">Ending MRR</span>
               <span className="text-slate-900">{formatCurrency(hovered.endingMrr)}</span>
             </div>
+            {hovered.capitalInjection !== 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-slate-500">Cash Events</span>
+                <span
+                  className={
+                    hovered.capitalInjection > 0 ? 'text-sky-700 font-medium' : 'text-amber-700'
+                  }
+                >
+                  {formatSignedCurrency(hovered.capitalInjection)}
+                </span>
+              </div>
+            )}
             {hoveredCompare && (
               <div className="flex justify-between border-t border-slate-100 pt-1 mt-1 text-slate-500">
-                <span className="font-sans truncate max-w-[105px]">
+                <span className="font-sans truncate max-w-[110px]">
                   {compareLabel || 'Baseline'}
                 </span>
                 <span>{formatCurrency(hoveredCompare.endingCash)}</span>
+              </div>
+            )}
+            {!hoveredCompare && hasAnyActuals && (
+              <div className="flex justify-between border-t border-slate-100 pt-1 mt-1 text-slate-500">
+                <span className="font-sans">Formula Plan</span>
+                <span>{formatCurrency(hovered.baselineEndingCash)}</span>
               </div>
             )}
           </div>
@@ -510,12 +623,10 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
 
         {mode === 'breakdown' ? (
           <>
-            {/* Stacked Monthly OpEx Bars: Payroll + Non-Payroll */}
             {months.map((m, i) => {
               const cx = xFor(i);
-              const nonPayroll = m.fixedOpex + m.marketingSpend;
               const yTotal = yFor(m.totalOpex);
-              const yPayrollTop = yFor(m.payrollCost);
+              const yPayrollTop = yFor(Math.min(m.payrollCost, m.totalOpex));
               const payrollH = Math.max(0, zeroY - yPayrollTop);
               const nonPayrollH = Math.max(0, yPayrollTop - yTotal);
               const isHovered = hoverIdx === i;
@@ -542,7 +653,6 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
               );
             })}
 
-            {/* Gross Profit Curve */}
             <path
               d={grossProfitLine}
               fill="none"
@@ -554,7 +664,6 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
           </>
         ) : (
           <>
-            {/* Net Burn Bars + Trend Line */}
             {months.map((m, i) => {
               const cx = xFor(i);
               const yVal = yFor(m.netBurn);
@@ -586,7 +695,6 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
           </>
         )}
 
-        {/* X Axis Labels */}
         {months.map((m, i) => {
           const isFirst = i === 0;
           const isLast = i === months.length - 1;
@@ -605,7 +713,6 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
           );
         })}
 
-        {/* Hover Hit Targets */}
         {months.map((m, i) => {
           const stepW = plotW / months.length;
           return (
@@ -624,7 +731,7 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
 
       {hoverIdx !== null && hovered && (
         <div
-          className="pointer-events-none absolute top-2 z-10 w-60 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
           style={{
             left: hoverIdx > months.length * 0.65 ? undefined : '80px',
             right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
@@ -646,10 +753,14 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
               <span className="text-slate-900">{formatCurrency(hovered.payrollCost)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-sans text-slate-500">OpEx + S&M</span>
+              <span className="font-sans text-slate-500">Fixed + Var OpEx</span>
               <span className="text-slate-600">
-                {formatCurrency(hovered.fixedOpex + hovered.marketingSpend)}
+                {formatCurrency(hovered.fixedOpex + hovered.variableOpex)}
               </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-slate-500">Marketing S&M</span>
+              <span className="text-slate-600">{formatCurrency(hovered.marketingSpend)}</span>
             </div>
             <div className="flex justify-between border-t border-slate-100 pt-1 mt-1">
               <span className="font-sans font-medium text-slate-700">
@@ -707,7 +818,9 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
     };
 
     const mPts = months.map((m, i) => ({ x: xFn(i), y: yMrr(m.endingMrr) }));
-    const mLine = mPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const mLine = mPts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
     const baseY = yMrr(0);
     const mArea =
       mPts.length > 0
@@ -774,7 +887,6 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
           );
         })}
 
-        {/* Right Y-axis Headcount labels */}
         {[0, Math.round(hcMax / 2), hcMax].map((hc) => (
           <text
             key={hc}
@@ -863,7 +975,7 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
 
       {hoverIdx !== null && hovered && (
         <div
-          className="pointer-events-none absolute top-2 z-10 w-56 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          className="pointer-events-none absolute top-2 z-10 w-64 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
           style={{
             left: hoverIdx > months.length * 0.65 ? undefined : '80px',
             right: hoverIdx > months.length * 0.65 ? '56px' : undefined,
@@ -881,18 +993,24 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
               <span className="font-semibold text-sky-700">{formatCurrency(hovered.endingMrr)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="font-sans text-slate-500">Run-Rate ARR</span>
-              <span className="text-slate-900">{formatCurrency(hovered.arr, true)}</span>
+              <span className="font-sans text-slate-500">Organic New MRR</span>
+              <span className="text-slate-700">+{formatCurrency(hovered.organicNewMrr)}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="font-sans text-slate-500">Net New MRR</span>
-              <span className={hovered.netNewMrr >= 0 ? 'text-green-600' : 'text-red-600'}>
-                {formatSignedCurrency(hovered.netNewMrr)}
-              </span>
-            </div>
+            {(hovered.gtmPaidNewMrr > 0 || hovered.gtmHireNewMrr > 0) && (
+              <div className="flex justify-between">
+                <span className="font-sans text-slate-500">GTM Spend & Rep MRR</span>
+                <span className="text-teal-700">
+                  +{formatCurrency(hovered.gtmPaidNewMrr + hovered.gtmHireNewMrr)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="font-sans text-slate-500">Churned MRR</span>
               <span className="text-red-600">-{formatCurrency(hovered.churnedMrr)}</span>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-1 mt-1">
+              <span className="font-sans text-slate-500">Run-Rate ARR</span>
+              <span className="text-slate-900 font-semibold">{formatCurrency(hovered.arr, true)}</span>
             </div>
           </div>
         </div>

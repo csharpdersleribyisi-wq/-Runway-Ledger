@@ -8,6 +8,26 @@ export interface PlannedHire {
   count: number;
   startMonth: number; // 1-indexed relative to model start
   enabled: boolean;
+  monthlyNewMrrQuota?: number; // Optional new MRR generated per person at full ramp
+}
+
+export type CashEventType = 'raise' | 'inflow' | 'outflow';
+
+export interface CashEvent {
+  id: string;
+  label: string;
+  type: CashEventType;
+  amount: number;
+  month: number; // 1-indexed
+  enabled: boolean;
+}
+
+export interface MonthOverride {
+  isActual?: boolean;
+  endingMrr?: number;
+  totalOpex?: number;
+  endingCash?: number;
+  note?: string;
 }
 
 export interface ModelInputs {
@@ -18,17 +38,24 @@ export interface ModelInputs {
   startingCash: number;
   startingMrr: number;
   arpu: number;
-  mrrGrowthRatePct: number; // Gross new MRR % per month
+  mrrGrowthRatePct: number; // Organic / baseline gross new MRR % per month
+  annualGrowthDecayPct: number; // Annual percentage point taper on organic growth rate
   expansionRatePct: number; // Existing customer expansion % per month
   monthlyChurnPct: number; // Revenue churn % per month
   grossMarginPct: number; // %
   baseMonthlyOpex: number; // Non-payroll fixed costs (infra, SaaS, legal)
+  variableOpexPerHead: number; // Per-employee monthly seats/tooling/laptops
   monthlyMarketingSpend: number; // S&M spend
   payrollBurdenPct: number; // Taxes & benefits % on top of base salary
   cac: number; // Assumed Customer Acquisition Cost ($)
-  plannedRaiseAmount: number;
-  plannedRaiseMonth: number;
+  gtmLinkEnabled: boolean; // Link marketing spend & GTM quota hires to New MRR
+  gtmRampMonths: number; // Months for a new GTM hire to reach 100% quota
+  cashEvents: CashEvent[];
+  monthOverrides: Record<number, MonthOverride>;
   hires: PlannedHire[];
+  // Legacy optional fields kept only for migration from v1 snapshots
+  plannedRaiseAmount?: number;
+  plannedRaiseMonth?: number;
 }
 
 export interface MonthlyProjection {
@@ -37,26 +64,36 @@ export interface MonthlyProjection {
   shortDateLabel: string; // e.g. "Jan '27"
   startingCash: number;
   endingCash: number;
+  baselineEndingCash: number; // Formula cash without manual actuals/overrides
   beginningMrr: number;
+  organicNewMrr: number;
+  gtmPaidNewMrr: number;
+  gtmHireNewMrr: number;
   newMrr: number;
   expansionMrr: number;
   churnedMrr: number;
   netNewMrr: number;
   endingMrr: number;
+  baselineEndingMrr: number;
   arr: number;
   grossProfit: number;
   cogs: number;
   activeHeadcount: number;
   payrollCost: number;
   fixedOpex: number;
+  variableOpex: number;
   marketingSpend: number;
   totalOpex: number;
   totalExpenses: number; // cogs + totalOpex
   netBurn: number; // totalOpex - grossProfit (positive = burning cash, negative = profitable)
-  capitalInjection: number;
+  capitalInjection: number; // Net of raises, one-off inflows, and one-off outflows
+  eventsThisMonth: CashEvent[];
   netCashFlow: number; // -netBurn + capitalInjection
   isBreakEven: boolean;
   isZeroCash: boolean;
+  isActual: boolean;
+  hasOverride: boolean;
+  override?: MonthOverride;
   customersEstimate: number;
 }
 
@@ -93,6 +130,9 @@ export interface ModelSummary {
   endingMrrAtHorizon: number;
   endingArrAtHorizon: number;
   endingHeadcountAtHorizon: number;
+  actualsLastMonthIndex: number | null;
+  cashVarianceVsPlan: number | null;
+  mrrVarianceVsPlan: number | null;
   unitEconomics: UnitEconomics;
 }
 

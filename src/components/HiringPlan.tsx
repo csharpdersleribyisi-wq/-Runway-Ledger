@@ -9,6 +9,8 @@ interface HiringPlanProps {
   startYear: number;
   startMonth: number;
   payrollBurdenPct: number;
+  gtmLinkEnabled: boolean;
+  gtmRampMonths: number;
   onUpdateHires: (hires: PlannedHire[]) => void;
 }
 
@@ -16,12 +18,13 @@ const QUICK_TEMPLATES: Array<{
   role: string;
   department: Department;
   annualSalary: number;
+  monthlyNewMrrQuota: number;
 }> = [
-  { role: 'Senior Software Engineer', department: 'Engineering', annualSalary: 165000 },
-  { role: 'Account Executive', department: 'Go-to-Market', annualSalary: 135000 },
-  { role: 'Product Designer', department: 'Product & Design', annualSalary: 145000 },
-  { role: 'Product Manager', department: 'Product & Design', annualSalary: 155000 },
-  { role: 'Customer Success Manager', department: 'Go-to-Market', annualSalary: 105000 },
+  { role: 'Senior Software Engineer', department: 'Engineering', annualSalary: 165000, monthlyNewMrrQuota: 0 },
+  { role: 'Account Executive', department: 'Go-to-Market', annualSalary: 135000, monthlyNewMrrQuota: 5500 },
+  { role: 'Product Designer', department: 'Product & Design', annualSalary: 145000, monthlyNewMrrQuota: 0 },
+  { role: 'Product Manager', department: 'Product & Design', annualSalary: 155000, monthlyNewMrrQuota: 0 },
+  { role: 'Customer Success Manager', department: 'Go-to-Market', annualSalary: 105000, monthlyNewMrrQuota: 1500 },
 ];
 
 const DEPARTMENTS: Department[] = [
@@ -37,6 +40,8 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
   startYear,
   startMonth,
   payrollBurdenPct,
+  gtmLinkEnabled,
+  gtmRampMonths,
   onUpdateHires,
 }) => {
   const [newRole, setNewRole] = useState('');
@@ -44,6 +49,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
   const [newSalary, setNewSalary] = useState(150000);
   const [newCount, setNewCount] = useState(1);
   const [newStartMonth, setNewStartMonth] = useState(6);
+  const [newQuota, setNewQuota] = useState(0);
 
   const burdenMult = 1 + payrollBurdenPct / 100;
 
@@ -54,6 +60,10 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
   const peakMonthlyPayroll = hires
     .filter((h) => h.enabled && h.startMonth <= horizonMonths)
     .reduce((sum, h) => sum + h.count * (h.annualSalary / 12) * burdenMult, 0);
+
+  const totalGtmQuotaMonthly = hires
+    .filter((h) => h.enabled && h.startMonth <= horizonMonths)
+    .reduce((sum, h) => sum + h.count * (h.monthlyNewMrrQuota || 0), 0);
 
   const handleAddHire = (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,6 +76,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
       count: Math.max(1, Math.round(newCount)),
       startMonth: Math.max(1, Math.min(horizonMonths, Math.round(newStartMonth))),
       enabled: true,
+      monthlyNewMrrQuota: Math.max(0, newQuota),
     };
     onUpdateHires([...hires, created]);
     setNewRole('');
@@ -82,6 +93,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
       count: 1,
       startMonth: suggestedMonth,
       enabled: true,
+      monthlyNewMrrQuota: tpl.monthlyNewMrrQuota,
     };
     onUpdateHires([...hires, created]);
   };
@@ -106,11 +118,11 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
               Planned Hiring Schedule by Month
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Adjust start months, headcount, or pause roles to test burn sensitivity and runway
-              impact in real time.
+              Adjust start months, salaries, and GTM MRR quotas ({gtmRampMonths}-mo ramp when
+              linked) to test burn and growth sensitivity.
             </p>
           </div>
-          <div className="flex items-center gap-6 text-right font-mono tabular-nums">
+          <div className="flex flex-wrap items-center gap-6 text-right font-mono tabular-nums">
             <div>
               <div className="text-xs font-sans text-slate-500">End Headcount</div>
               <div className="text-xl font-semibold text-slate-900">{activeHeadcountTotal}</div>
@@ -118,12 +130,23 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
             <div className="h-8 w-px bg-slate-200" />
             <div>
               <div className="text-xs font-sans text-slate-500">
-                Full-Scale Payroll (+{payrollBurdenPct}% burden)
+                Full-Scale Payroll (+{payrollBurdenPct}%)
               </div>
               <div className="text-xl font-semibold text-slate-900">
                 {formatCurrency(peakMonthlyPayroll)}/mo
               </div>
             </div>
+            {gtmLinkEnabled && (
+              <>
+                <div className="h-8 w-px bg-slate-200" />
+                <div>
+                  <div className="text-xs font-sans text-slate-500">GTM New MRR Capacity</div>
+                  <div className="text-xl font-semibold text-teal-700">
+                    +{formatCurrency(totalGtmQuotaMonthly)}/mo
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -162,14 +185,15 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                  <th className="py-3 pl-5 pr-3 w-12">Active</th>
-                  <th className="py-3 px-3 min-w-[200px]">Role / Title</th>
-                  <th className="py-3 px-3 w-40">Department</th>
-                  <th className="py-3 px-3 w-20 text-right">Qty</th>
-                  <th className="py-3 px-3 w-36 text-right">Base Salary / yr</th>
-                  <th className="py-3 px-3 min-w-[210px]">Start Month</th>
-                  <th className="py-3 px-3 w-36 text-right">Loaded Cost / mo</th>
-                  <th className="py-3 pl-3 pr-5 w-12 text-right"></th>
+                  <th className="py-3 pl-4 pr-1.5 w-10">On</th>
+                  <th className="py-3 px-1.5 min-w-[160px]">Role / Title</th>
+                  <th className="py-3 px-1.5 min-w-[140px]">Department</th>
+                  <th className="py-3 px-1.5 w-14 text-right">Qty</th>
+                  <th className="py-3 px-1.5 w-24 text-right">Salary / yr</th>
+                  <th className="py-3 px-1.5 w-22 text-right">Quota / mo</th>
+                  <th className="py-3 px-1.5 min-w-[145px]">Start Month</th>
+                  <th className="py-3 px-1.5 w-22 text-right">Loaded / mo</th>
+                  <th className="py-3 pl-1 pr-3 w-9 text-right"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -189,7 +213,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                         !hire.enabled ? 'opacity-50 bg-slate-50/40' : ''
                       }`}
                     >
-                      <td className="py-2.5 pl-5 pr-3">
+                      <td className="py-2.5 pl-4 pr-1.5">
                         <input
                           type="checkbox"
                           checked={hire.enabled}
@@ -200,16 +224,16 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                           className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer accent-teal-700"
                         />
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-1.5">
                         <input
                           type="text"
                           value={hire.role}
                           aria-label="Role title"
                           onChange={(e) => updateHire(hire.id, { role: e.target.value })}
-                          className="w-full rounded border border-transparent bg-transparent px-2 py-1 text-sm font-medium text-slate-900 hover:border-slate-200 focus:border-teal-700 focus:bg-white focus:outline-none"
+                          className="w-full min-w-[150px] rounded border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-slate-900 hover:border-slate-200 focus:border-teal-700 focus:bg-white focus:outline-none"
                         />
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-1.5">
                         <select
                           value={hire.department}
                           aria-label="Department"
@@ -218,7 +242,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                               department: e.target.value as Department,
                             })
                           }
-                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-teal-700 focus:outline-none"
+                          className="w-full min-w-[136px] rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-teal-700 focus:outline-none"
                         >
                           {DEPARTMENTS.map((dept) => (
                             <option key={dept} value={dept}>
@@ -227,7 +251,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                           ))}
                         </select>
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2.5 px-1.5 text-right">
                         <input
                           type="number"
                           min={1}
@@ -239,12 +263,12 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                               count: Math.max(1, Math.round(Number(e.target.value) || 1)),
                             })
                           }
-                          className="w-16 rounded-md border border-slate-200 bg-white px-2 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                          className="w-12 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
                         />
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-2.5 px-1.5 text-right">
                         <div className="relative inline-flex items-center">
-                          <span className="pointer-events-none absolute left-2 font-mono text-xs text-slate-400">
+                          <span className="pointer-events-none absolute left-1.5 font-mono text-xs text-slate-400">
                             $
                           </span>
                           <input
@@ -258,12 +282,37 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                                 annualSalary: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="w-28 rounded-md border border-slate-200 bg-white pl-5 pr-2 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                            className="w-22 rounded-md border border-slate-200 bg-white pl-4 pr-1.5 py-1 text-right font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
                           />
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2.5">
+                      <td className="py-2.5 px-1.5 text-right">
+                        <div className="relative inline-flex items-center">
+                          <span className="pointer-events-none absolute left-1.5 font-mono text-xs text-slate-400">
+                            $
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            disabled={!gtmLinkEnabled}
+                            value={hire.monthlyNewMrrQuota || 0}
+                            aria-label={`Monthly MRR quota for ${hire.role}`}
+                            onChange={(e) =>
+                              updateHire(hire.id, {
+                                monthlyNewMrrQuota: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className={`w-20 rounded-md border border-slate-200 bg-white pl-4 pr-1.5 py-1 text-right font-mono text-xs tabular-nums focus:border-teal-700 focus:outline-none ${
+                              gtmLinkEnabled
+                                ? 'text-teal-800'
+                                : 'text-slate-400 bg-slate-50 cursor-not-allowed'
+                            }`}
+                          />
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-1.5">
+                        <div className="flex items-center gap-1.5">
                           <input
                             type="range"
                             min={1}
@@ -274,24 +323,24 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
                             onChange={(e) =>
                               updateHire(hire.id, { startMonth: Number(e.target.value) })
                             }
-                            className="w-28"
+                            className="w-16"
                           />
                           <span className="font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                             M{hire.startMonth} · {startDate}
                           </span>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-xs font-medium text-slate-900 tabular-nums">
-                        {hire.enabled ? formatCurrency(monthlyLoaded) : '$0 (Paused)'}
+                      <td className="py-2.5 px-1.5 text-right font-mono text-xs font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                        {hire.enabled ? formatCurrency(monthlyLoaded) : '$0'}
                       </td>
-                      <td className="py-2.5 pl-3 pr-5 text-right">
+                      <td className="py-2.5 pl-1 pr-3 text-right">
                         <button
                           type="button"
                           onClick={() => deleteHire(hire.id)}
                           aria-label={`Remove ${hire.role}`}
-                          className="rounded p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                          className="rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </td>
                     </tr>
@@ -307,7 +356,7 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
           onSubmit={handleAddHire}
           className="border-t border-slate-200 bg-slate-50/70 px-5 py-4 flex flex-wrap items-end gap-3"
         >
-          <div className="flex-1 min-w-[180px]">
+          <div className="flex-1 min-w-[170px]">
             <label htmlFor="new-role" className="block text-xs font-medium text-slate-600 mb-1">
               Custom Role Title
             </label>
@@ -327,7 +376,12 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
             <select
               id="new-dept"
               value={newDept}
-              onChange={(e) => setNewDept(e.target.value as Department)}
+              onChange={(e) => {
+                const dept = e.target.value as Department;
+                setNewDept(dept);
+                if (dept === 'Go-to-Market' && newQuota === 0) setNewQuota(5000);
+                if (dept !== 'Go-to-Market' && newQuota === 5000) setNewQuota(0);
+              }}
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
             >
               {DEPARTMENTS.map((dept) => (
@@ -337,9 +391,9 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
               ))}
             </select>
           </div>
-          <div className="w-24">
+          <div className="w-20">
             <label htmlFor="new-qty" className="block text-xs font-medium text-slate-600 mb-1">
-              Headcount
+              Qty
             </label>
             <input
               id="new-qty"
@@ -351,9 +405,9 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
             />
           </div>
-          <div className="w-32">
+          <div className="w-28">
             <label htmlFor="new-salary" className="block text-xs font-medium text-slate-600 mb-1">
-              Annual Salary ($)
+              Salary ($/yr)
             </label>
             <input
               id="new-salary"
@@ -366,6 +420,20 @@ export const HiringPlan: React.FC<HiringPlanProps> = ({
             />
           </div>
           <div className="w-28">
+            <label htmlFor="new-quota" className="block text-xs font-medium text-slate-600 mb-1">
+              MRR Quota/mo
+            </label>
+            <input
+              id="new-quota"
+              type="number"
+              min={0}
+              step={500}
+              value={newQuota}
+              onChange={(e) => setNewQuota(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+            />
+          </div>
+          <div className="w-24">
             <label htmlFor="new-month" className="block text-xs font-medium text-slate-600 mb-1">
               Start Month
             </label>

@@ -1,4 +1,5 @@
 import {
+  CashEvent,
   ModelInputs,
   ModelSummary,
   MonthlyProjection,
@@ -17,6 +18,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 2,
     startMonth: 1,
     enabled: true,
+    monthlyNewMrrQuota: 0,
   },
   {
     id: 'hire-founding-eng',
@@ -26,6 +28,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 2,
     startMonth: 1,
     enabled: true,
+    monthlyNewMrrQuota: 0,
   },
   {
     id: 'hire-designer',
@@ -35,6 +38,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 1,
     startMonth: 3,
     enabled: true,
+    monthlyNewMrrQuota: 0,
   },
   {
     id: 'hire-ae-1',
@@ -44,6 +48,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 1,
     startMonth: 5,
     enabled: true,
+    monthlyNewMrrQuota: 5500,
   },
   {
     id: 'hire-fullstack',
@@ -53,6 +58,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 1,
     startMonth: 8,
     enabled: true,
+    monthlyNewMrrQuota: 0,
   },
   {
     id: 'hire-growth',
@@ -62,6 +68,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 1,
     startMonth: 11,
     enabled: true,
+    monthlyNewMrrQuota: 2800,
   },
   {
     id: 'hire-cs',
@@ -71,6 +78,7 @@ export const DEFAULT_HIRES: PlannedHire[] = [
     count: 1,
     startMonth: 15,
     enabled: true,
+    monthlyNewMrrQuota: 1200,
   },
 ];
 
@@ -78,7 +86,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
   {
     id: 'seed-baseline',
     name: 'Seed Baseline',
-    summary: '$1.8M cash, steady 10.5% MoM new MRR growth, controlled hiring.',
+    summary: '$1.8M cash, GTM-linked new MRR, 1.5% annual growth decay, controlled hiring.',
     inputs: {
       scenarioName: 'Seed Baseline',
       startYear: 2027,
@@ -87,41 +95,75 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       startingCash: 1800000,
       startingMrr: 28000,
       arpu: 280,
-      mrrGrowthRatePct: 10.5,
+      mrrGrowthRatePct: 7.5,
+      annualGrowthDecayPct: 1.5,
       expansionRatePct: 1.5,
       monthlyChurnPct: 2.8,
       grossMarginPct: 82,
-      baseMonthlyOpex: 12000,
+      baseMonthlyOpex: 10500,
+      variableOpexPerHead: 450,
       monthlyMarketingSpend: 9500,
       payrollBurdenPct: 18,
       cac: 1450,
-      plannedRaiseAmount: 0,
-      plannedRaiseMonth: 12,
+      gtmLinkEnabled: true,
+      gtmRampMonths: 3,
+      cashEvents: [
+        {
+          id: 'evt-soc2',
+          label: 'SOC2 Audit & Security Tooling',
+          type: 'outflow',
+          amount: 28000,
+          month: 4,
+          enabled: true,
+        },
+      ],
+      monthOverrides: {},
       hires: DEFAULT_HIRES.map((h) => ({ ...h })),
     },
   },
   {
     id: 'hypergrowth-blitz',
     name: 'Series A Blitzscale',
-    summary: 'Aggressive hiring & $24k/mo S&M spend chasing 15% gross growth.',
+    summary: 'Aggressive hiring, $24k/mo S&M spend, and $4.5M Series A planned in M12.',
     inputs: {
       scenarioName: 'Series A Blitzscale',
       startYear: 2027,
       startMonth: 1,
       horizonMonths: 36,
-      startingCash: 3200000,
+      startingCash: 2400000,
       startingMrr: 55000,
       arpu: 420,
-      mrrGrowthRatePct: 15.0,
+      mrrGrowthRatePct: 9.5,
+      annualGrowthDecayPct: 1.8,
       expansionRatePct: 2.2,
       monthlyChurnPct: 3.4,
       grossMarginPct: 80,
-      baseMonthlyOpex: 22000,
+      baseMonthlyOpex: 18000,
+      variableOpexPerHead: 600,
       monthlyMarketingSpend: 24000,
       payrollBurdenPct: 20,
       cac: 2200,
-      plannedRaiseAmount: 0,
-      plannedRaiseMonth: 18,
+      gtmLinkEnabled: true,
+      gtmRampMonths: 3,
+      cashEvents: [
+        {
+          id: 'evt-series-a',
+          label: 'Series A Equity Round',
+          type: 'raise',
+          amount: 4500000,
+          month: 12,
+          enabled: true,
+        },
+        {
+          id: 'evt-office-deposit',
+          label: 'HQ Office Lease Deposit',
+          type: 'outflow',
+          amount: 65000,
+          month: 7,
+          enabled: true,
+        },
+      ],
+      monthOverrides: {},
       hires: [
         ...DEFAULT_HIRES.map((h) => ({ ...h })),
         {
@@ -132,6 +174,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 2,
           startMonth: 4,
           enabled: true,
+          monthlyNewMrrQuota: 0,
         },
         {
           id: 'hire-sdr',
@@ -141,6 +184,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 2,
           startMonth: 6,
           enabled: true,
+          monthlyNewMrrQuota: 3500,
         },
         {
           id: 'hire-pm',
@@ -150,6 +194,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 1,
           startMonth: 9,
           enabled: true,
+          monthlyNewMrrQuota: 0,
         },
       ],
     },
@@ -157,7 +202,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
   {
     id: 'lean-default-alive',
     name: 'Lean Default-Alive',
-    summary: 'Tight opex, delayed GTM hires, engineered for rapid break-even.',
+    summary: 'Tight opex, R&D tax credit inflow, engineered for rapid break-even.',
     inputs: {
       scenarioName: 'Lean Default-Alive',
       startYear: 2027,
@@ -166,16 +211,29 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       startingCash: 1100000,
       startingMrr: 32000,
       arpu: 240,
-      mrrGrowthRatePct: 9.0,
+      mrrGrowthRatePct: 7.0,
+      annualGrowthDecayPct: 1.0,
       expansionRatePct: 1.8,
       monthlyChurnPct: 2.0,
       grossMarginPct: 85,
-      baseMonthlyOpex: 7500,
+      baseMonthlyOpex: 6500,
+      variableOpexPerHead: 350,
       monthlyMarketingSpend: 4500,
       payrollBurdenPct: 16,
       cac: 900,
-      plannedRaiseAmount: 0,
-      plannedRaiseMonth: 12,
+      gtmLinkEnabled: true,
+      gtmRampMonths: 3,
+      cashEvents: [
+        {
+          id: 'evt-rd-tax',
+          label: 'R&D Tax Credit Refund',
+          type: 'inflow',
+          amount: 85000,
+          month: 9,
+          enabled: true,
+        },
+      ],
+      monthOverrides: {},
       hires: [
         {
           id: 'hire-founders-lean',
@@ -185,6 +243,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 2,
           startMonth: 1,
           enabled: true,
+          monthlyNewMrrQuota: 0,
         },
         {
           id: 'hire-eng-lean',
@@ -194,6 +253,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 1,
           startMonth: 1,
           enabled: true,
+          monthlyNewMrrQuota: 0,
         },
         {
           id: 'hire-fullstack-lean',
@@ -203,6 +263,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 1,
           startMonth: 7,
           enabled: true,
+          monthlyNewMrrQuota: 0,
         },
         {
           id: 'hire-ae-lean',
@@ -212,6 +273,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
           count: 1,
           startMonth: 12,
           enabled: true,
+          monthlyNewMrrQuota: 5000,
         },
       ],
     },
@@ -219,7 +281,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
   {
     id: 'stress-test',
     name: 'High-Churn Stress Test',
-    summary: 'Slowing 6.5% growth with 5.2% churn to test runway resilience.',
+    summary: 'Slowing 4.5% organic growth with 5.2% churn to test zero-cash resilience.',
     inputs: {
       scenarioName: 'High-Churn Stress Test',
       startYear: 2027,
@@ -228,24 +290,92 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       startingCash: 1350000,
       startingMrr: 26000,
       arpu: 220,
-      mrrGrowthRatePct: 6.5,
+      mrrGrowthRatePct: 4.5,
+      annualGrowthDecayPct: 1.5,
       expansionRatePct: 0.8,
       monthlyChurnPct: 5.2,
       grossMarginPct: 78,
-      baseMonthlyOpex: 13500,
+      baseMonthlyOpex: 12000,
+      variableOpexPerHead: 500,
       monthlyMarketingSpend: 11000,
       payrollBurdenPct: 18,
       cac: 1750,
-      plannedRaiseAmount: 0,
-      plannedRaiseMonth: 12,
+      gtmLinkEnabled: true,
+      gtmRampMonths: 3,
+      cashEvents: [],
+      monthOverrides: {},
       hires: DEFAULT_HIRES.map((h) => ({ ...h })),
     },
   },
 ];
 
-function simulateMonths(inputs: ModelInputs, totalMonths: number): MonthlyProjection[] {
+/**
+ * Safely migrates any older saved v1 ModelInputs object into the v2 schema.
+ */
+export function normalizeModelInputs(raw: Partial<ModelInputs>): ModelInputs {
+  const base = SCENARIO_PRESETS[0].inputs;
+
+  let cashEvents: CashEvent[] = Array.isArray(raw.cashEvents)
+    ? raw.cashEvents.map((e) => ({ ...e }))
+    : [];
+
+  if (!Array.isArray(raw.cashEvents) && typeof raw.plannedRaiseAmount === 'number' && raw.plannedRaiseAmount > 0) {
+    cashEvents = [
+      {
+        id: 'evt-migrated-raise',
+        label: 'Planned Raise / Bridge',
+        type: 'raise',
+        amount: raw.plannedRaiseAmount,
+        month: raw.plannedRaiseMonth || 12,
+        enabled: true,
+      },
+    ];
+  }
+
+  const hires: PlannedHire[] = Array.isArray(raw.hires)
+    ? raw.hires.map((h) => ({
+        ...h,
+        monthlyNewMrrQuota:
+          typeof h.monthlyNewMrrQuota === 'number'
+            ? h.monthlyNewMrrQuota
+            : h.department === 'Go-to-Market'
+            ? 4500
+            : 0,
+      }))
+    : base.hires.map((h) => ({ ...h }));
+
+  return {
+    ...base,
+    ...raw,
+    annualGrowthDecayPct:
+      typeof raw.annualGrowthDecayPct === 'number' ? raw.annualGrowthDecayPct : 1.5,
+    variableOpexPerHead:
+      typeof raw.variableOpexPerHead === 'number' ? raw.variableOpexPerHead : 450,
+    gtmLinkEnabled:
+      typeof raw.gtmLinkEnabled === 'boolean' ? raw.gtmLinkEnabled : true,
+    gtmRampMonths:
+      typeof raw.gtmRampMonths === 'number' ? Math.max(1, raw.gtmRampMonths) : 3,
+    cashEvents,
+    monthOverrides:
+      raw.monthOverrides && typeof raw.monthOverrides === 'object'
+        ? raw.monthOverrides
+        : {},
+    hires,
+  };
+}
+
+interface SimulationStepOptions {
+  applyOverrides: boolean;
+}
+
+function simulateMonths(
+  inputs: ModelInputs,
+  totalMonths: number,
+  options: SimulationStepOptions
+): MonthlyProjection[] {
   const result: MonthlyProjection[] = [];
   const burdenMultiplier = 1 + inputs.payrollBurdenPct / 100;
+  const rampMonths = Math.max(1, Math.round(inputs.gtmRampMonths || 3));
 
   for (let m = 1; m <= totalMonths; m++) {
     const prev = result[m - 2];
@@ -256,10 +386,47 @@ function simulateMonths(inputs: ModelInputs, totalMonths: number): MonthlyProjec
     );
 
     const beginningMrr = m === 1 ? inputs.startingMrr : prev.endingMrr;
-    const newMrr = beginningMrr * (inputs.mrrGrowthRatePct / 100);
+
+    // Dynamic organic growth rate tapers smoothly with annualGrowthDecayPct
+    const yearsElapsed = (m - 1) / 12;
+    const effectiveOrganicGrowthPct = Math.max(
+      0,
+      inputs.mrrGrowthRatePct - inputs.annualGrowthDecayPct * yearsElapsed
+    );
+    const organicNewMrr = beginningMrr * (effectiveOrganicGrowthPct / 100);
+
+    // GTM-linked new MRR from paid marketing & quota-carrying GTM hires
+    let gtmPaidNewMrr = 0;
+    let gtmHireNewMrr = 0;
+    if (inputs.gtmLinkEnabled) {
+      if (inputs.cac > 0 && inputs.monthlyMarketingSpend > 0 && inputs.arpu > 0) {
+        gtmPaidNewMrr = (inputs.monthlyMarketingSpend / inputs.cac) * inputs.arpu;
+      }
+      for (const hire of inputs.hires) {
+        if (
+          hire.enabled &&
+          hire.startMonth <= m &&
+          hire.count > 0 &&
+          (hire.monthlyNewMrrQuota || 0) > 0
+        ) {
+          const tenureMonths = m - hire.startMonth + 1;
+          const rampFactor = Math.min(1, tenureMonths / rampMonths);
+          gtmHireNewMrr += hire.count * (hire.monthlyNewMrrQuota || 0) * rampFactor;
+        }
+      }
+    }
+
+    const newMrr = organicNewMrr + gtmPaidNewMrr + gtmHireNewMrr;
     const expansionMrr = beginningMrr * (inputs.expansionRatePct / 100);
     const churnedMrr = beginningMrr * (inputs.monthlyChurnPct / 100);
-    const endingMrr = Math.max(0, beginningMrr + newMrr + expansionMrr - churnedMrr);
+    const formulaEndingMrr = Math.max(0, beginningMrr + newMrr + expansionMrr - churnedMrr);
+
+    const override = options.applyOverrides ? inputs.monthOverrides?.[m] : undefined;
+    const endingMrr =
+      override && typeof override.endingMrr === 'number'
+        ? Math.max(0, override.endingMrr)
+        : formulaEndingMrr;
+
     const netNewMrr = endingMrr - beginningMrr;
     const arr = endingMrr * 12;
 
@@ -276,19 +443,45 @@ function simulateMonths(inputs: ModelInputs, totalMonths: number): MonthlyProjec
     }
 
     const fixedOpex = inputs.baseMonthlyOpex;
+    const variableOpex = activeHeadcount * inputs.variableOpexPerHead;
     const marketingSpend = inputs.monthlyMarketingSpend;
-    const totalOpex = payrollCost + fixedOpex + marketingSpend;
+    const formulaTotalOpex = payrollCost + fixedOpex + variableOpex + marketingSpend;
+
+    const totalOpex =
+      override && typeof override.totalOpex === 'number'
+        ? Math.max(0, override.totalOpex)
+        : formulaTotalOpex;
+
     const totalExpenses = cogs + totalOpex;
     const netBurn = totalOpex - grossProfit; // Positive = burning cash; negative = profit
 
-    const capitalInjection =
-      inputs.plannedRaiseAmount > 0 && inputs.plannedRaiseMonth === m
-        ? inputs.plannedRaiseAmount
-        : 0;
+    // Aggregate enabled cash events for month m
+    const eventsThisMonth = inputs.cashEvents.filter((e) => e.enabled && e.month === m);
+    let capitalInjection = 0;
+    for (const evt of eventsThisMonth) {
+      if (evt.type === 'outflow') {
+        capitalInjection -= Math.abs(evt.amount);
+      } else {
+        capitalInjection += Math.abs(evt.amount);
+      }
+    }
 
     const startingCash = m === 1 ? inputs.startingCash : prev.endingCash;
     const netCashFlow = -netBurn + capitalInjection;
-    const endingCash = startingCash + netCashFlow;
+    const formulaEndingCash = startingCash + netCashFlow;
+
+    const endingCash =
+      override && typeof override.endingCash === 'number'
+        ? override.endingCash
+        : formulaEndingCash;
+
+    const hasOverride = Boolean(
+      override &&
+        (override.isActual ||
+          typeof override.endingMrr === 'number' ||
+          typeof override.totalOpex === 'number' ||
+          typeof override.endingCash === 'number')
+    );
 
     result.push({
       monthIndex: m,
@@ -296,26 +489,36 @@ function simulateMonths(inputs: ModelInputs, totalMonths: number): MonthlyProjec
       shortDateLabel,
       startingCash,
       endingCash,
+      baselineEndingCash: formulaEndingCash,
       beginningMrr,
+      organicNewMrr,
+      gtmPaidNewMrr,
+      gtmHireNewMrr,
       newMrr,
       expansionMrr,
       churnedMrr,
       netNewMrr,
       endingMrr,
+      baselineEndingMrr: formulaEndingMrr,
       arr,
       grossProfit,
       cogs,
       activeHeadcount,
       payrollCost,
       fixedOpex,
+      variableOpex,
       marketingSpend,
       totalOpex,
       totalExpenses,
       netBurn,
       capitalInjection,
-      netCashFlow,
+      eventsThisMonth,
+      netCashFlow: endingCash - startingCash,
       isBreakEven: netBurn <= 0,
       isZeroCash: endingCash <= 0,
+      isActual: Boolean(override?.isActual),
+      hasOverride,
+      override,
       customersEstimate: inputs.arpu > 0 ? Math.round(endingMrr / inputs.arpu) : 0,
     });
   }
@@ -324,9 +527,16 @@ function simulateMonths(inputs: ModelInputs, totalMonths: number): MonthlyProjec
 }
 
 export function runFinancialModel(inputs: ModelInputs): ModelSummary {
-  // Simulate up to 120 months so we accurately detect break-even & zero-cash even beyond 36 mo
-  const extendedMonths = simulateMonths(inputs, 120);
-  const months = extendedMonths.slice(0, inputs.horizonMonths);
+  const extendedMonths = simulateMonths(inputs, 120, { applyOverrides: true });
+  const pureBaselineMonths = simulateMonths(inputs, inputs.horizonMonths, {
+    applyOverrides: false,
+  });
+
+  const months = extendedMonths.slice(0, inputs.horizonMonths).map((m, idx) => ({
+    ...m,
+    baselineEndingCash: pureBaselineMonths[idx]?.endingCash ?? m.baselineEndingCash,
+    baselineEndingMrr: pureBaselineMonths[idx]?.endingMrr ?? m.baselineEndingMrr,
+  }));
 
   // Find zero-cash date (first month cash crosses <= 0 from positive)
   let runwayMonths: number | null = null;
@@ -351,13 +561,12 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     }
   }
 
-  // Find sustainable break-even month (first month where netBurn <= 0 and stays <= 0 for remaining extended window, or at least until horizon end)
+  // Sustainable break-even month
   let breakEvenMonthIndex: number | null = null;
   let breakEvenDateLabel: string | null = null;
 
   for (let i = 0; i < extendedMonths.length; i++) {
     if (extendedMonths[i].netBurn <= 0) {
-      // Confirm no subsequent hire in horizon breaks it back into burn
       const staysPositiveThroughHorizon = extendedMonths
         .slice(i, Math.max(i + 1, inputs.horizonMonths))
         .every((r) => r.netBurn <= 0);
@@ -369,7 +578,6 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     }
   }
 
-  // Peak burn & lowest cash inside the display horizon
   let peakNetBurn = months[0].netBurn;
   let peakBurnMonthLabel = months[0].dateLabel;
   let lowestCash = months[0].endingCash;
@@ -386,7 +594,6 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     }
   }
 
-  // Runway status classification
   let runwayStatus: ModelSummary['runwayStatus'] = 'long-runway';
   if (runwayMonths === null) {
     runwayStatus = breakEvenMonthIndex !== null ? 'default-alive' : 'long-runway';
@@ -398,9 +605,23 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     runwayStatus = 'long-runway';
   }
 
+  // Actuals tracking summary
+  const actualRows = months.filter((m) => m.isActual || m.hasOverride);
+  const lastActual = actualRows.length > 0 ? actualRows[actualRows.length - 1] : null;
+  const actualsLastMonthIndex = lastActual ? lastActual.monthIndex : null;
+  const cashVarianceVsPlan = lastActual
+    ? lastActual.endingCash - lastActual.baselineEndingCash
+    : null;
+  const mrrVarianceVsPlan = lastActual
+    ? lastActual.endingMrr - lastActual.baselineEndingMrr
+    : null;
+
   // Unit Economics
+  const month1 = months[0];
+  const month1GrossGrowthPct =
+    inputs.startingMrr > 0 ? (month1.newMrr / inputs.startingMrr) * 100 : inputs.mrrGrowthRatePct;
   const netMonthlyGrowthPct =
-    inputs.mrrGrowthRatePct + inputs.expansionRatePct - inputs.monthlyChurnPct;
+    month1GrossGrowthPct + inputs.expansionRatePct - inputs.monthlyChurnPct;
   const grossMarginRatio = inputs.grossMarginPct / 100;
   const ltvIsCapped = inputs.monthlyChurnPct <= 0;
   const avgLifetimeMonths =
@@ -415,7 +636,7 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
   const netDollarRetention12mPct =
     Math.pow(1 + (inputs.expansionRatePct - inputs.monthlyChurnPct) / 100, 12) * 100;
 
-  // Year 1 Efficiency metrics (Month 1..12)
+  // Year 1 Efficiency metrics
   const year1 = extendedMonths.slice(0, 12);
   const year1NetBurn = year1.reduce((acc, r) => acc + r.netBurn, 0);
   const year1NetNewArr = (year1[year1.length - 1].endingMrr - inputs.startingMrr) * 12;
@@ -473,6 +694,9 @@ export function runFinancialModel(inputs: ModelInputs): ModelSummary {
     endingMrrAtHorizon: lastHorizonMonth.endingMrr,
     endingArrAtHorizon: lastHorizonMonth.arr,
     endingHeadcountAtHorizon: lastHorizonMonth.activeHeadcount,
+    actualsLastMonthIndex,
+    cashVarianceVsPlan,
+    mrrVarianceVsPlan,
     unitEconomics,
   };
 }
@@ -490,7 +714,7 @@ export function buildSensitivityMatrix(inputs: ModelInputs): {
   churnDeltas: number[];
   grid: SensitivityCell[][];
 } {
-  const growthDeltas = [-4, -2, 0, 2, 4];
+  const growthDeltas = [-3, -1.5, 0, 1.5, 3];
   const churnDeltas = [-1.5, -0.75, 0, 0.75, 1.5];
 
   const grid = churnDeltas.map((cd) => {
@@ -519,20 +743,22 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
   const headers = [
     'Month #',
     'Date',
+    'Status',
     'Headcount',
     'Beginning MRR',
-    'New MRR',
+    'Organic New MRR',
+    'GTM Paid & Hire MRR',
     'Expansion MRR',
     'Churned MRR',
     'Ending MRR',
     'ARR',
     'Gross Profit',
     'Payroll Cost',
-    'Fixed OpEx',
+    'Fixed + Var OpEx',
     'Marketing Spend',
     'Total OpEx',
     'Net Burn',
-    'Capital Injection',
+    'Capital Events',
     'Starting Cash',
     'Ending Cash',
   ];
@@ -540,16 +766,18 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
   const rows = summary.months.map((m) => [
     m.monthIndex,
     m.dateLabel,
+    m.isActual ? 'Actual' : m.hasOverride ? 'Edited' : 'Forecast',
     m.activeHeadcount,
     m.beginningMrr.toFixed(0),
-    m.newMrr.toFixed(0),
+    m.organicNewMrr.toFixed(0),
+    (m.gtmPaidNewMrr + m.gtmHireNewMrr).toFixed(0),
     m.expansionMrr.toFixed(0),
     m.churnedMrr.toFixed(0),
     m.endingMrr.toFixed(0),
     m.arr.toFixed(0),
     m.grossProfit.toFixed(0),
     m.payrollCost.toFixed(0),
-    m.fixedOpex.toFixed(0),
+    (m.fixedOpex + m.variableOpex).toFixed(0),
     m.marketingSpend.toFixed(0),
     m.totalOpex.toFixed(0),
     m.netBurn.toFixed(0),
@@ -558,6 +786,6 @@ export function exportLedgerCsv(inputs: ModelInputs, summary: ModelSummary): str
     m.endingCash.toFixed(0),
   ]);
 
-  const metaComment = `# Scenario: ${inputs.scenarioName} | Starting Cash: $${inputs.startingCash} | MRR Growth: ${inputs.mrrGrowthRatePct}% | Churn: ${inputs.monthlyChurnPct}%`;
+  const metaComment = `# Scenario: ${inputs.scenarioName} | Starting Cash: $${inputs.startingCash} | Organic Growth: ${inputs.mrrGrowthRatePct}% | Churn: ${inputs.monthlyChurnPct}% | GTM Linked: ${inputs.gtmLinkEnabled}`;
   return [metaComment, headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }

@@ -9,12 +9,14 @@ import {
 } from 'lucide-react';
 import {
   ModelInputs,
+  MonthOverride,
   PlannedHire,
   SavedScenario,
 } from './types/model';
 import {
   SCENARIO_PRESETS,
   exportLedgerCsv,
+  normalizeModelInputs,
   runFinancialModel,
 } from './lib/financialModel';
 import { formatCurrency } from './lib/formatters';
@@ -37,9 +39,9 @@ function loadInitialInputs(): ModelInputs {
   try {
     const raw = localStorage.getItem(STORAGE_CURRENT_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as ModelInputs;
+      const parsed = JSON.parse(raw) as Partial<ModelInputs>;
       if (parsed && typeof parsed.startingCash === 'number' && Array.isArray(parsed.hires)) {
-        return parsed;
+        return normalizeModelInputs(parsed);
       }
     }
   } catch {
@@ -53,7 +55,12 @@ function loadSavedScenarios(): SavedScenario[] {
     const raw = localStorage.getItem(STORAGE_SAVED_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as SavedScenario[];
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.map((s) => ({
+          ...s,
+          inputs: normalizeModelInputs(s.inputs),
+        }));
+      }
     }
   } catch {
     // Ignore storage error
@@ -120,6 +127,22 @@ export default function App() {
 
   const handleUpdateHires = (hires: PlannedHire[]) => {
     setInputs((prev) => ({ ...prev, hires }));
+  };
+
+  const handleUpdateOverride = (monthIndex: number, patch: MonthOverride | null) => {
+    setInputs((prev) => {
+      const nextOverrides = { ...prev.monthOverrides };
+      if (patch === null) {
+        delete nextOverrides[monthIndex];
+      } else {
+        nextOverrides[monthIndex] = patch;
+      }
+      return { ...prev, monthOverrides: nextOverrides };
+    });
+  };
+
+  const handleClearAllOverrides = () => {
+    setInputs((prev) => ({ ...prev, monthOverrides: {} }));
   };
 
   const handleApplyPreset = (presetId: string) => {
@@ -581,6 +604,7 @@ export default function App() {
               onChange={patchInputs}
               activeHeadcountMonth1={month1.activeHeadcount}
               month1Payroll={month1.payrollCost}
+              month1NetMrrGrowthPct={ue.netMonthlyGrowthPct}
             />
           </div>
 
@@ -599,13 +623,22 @@ export default function App() {
                         Starting cash {formatCurrency(inputs.startingCash)} ·{' '}
                         {summary.endingHeadcountAtHorizon} planned team members by Month{' '}
                         {inputs.horizonMonths}
+                        {summary.actualsLastMonthIndex !== null
+                          ? ` · Actuals logged through M${summary.actualsLastMonthIndex}`
+                          : ''}
                         {comparison ? ` · Dashed line: ${comparison.name}` : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-4 text-xs text-slate-600">
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                      {summary.actualsLastMonthIndex !== null && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-4 bg-slate-900 inline-block" />
+                          Actuals
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-0.5 w-4 bg-teal-700 inline-block" />
-                        Cash Balance
+                        Forecast Cash
                       </span>
                       {comparison && (
                         <span className="inline-flex items-center gap-1.5">
@@ -756,6 +789,8 @@ export default function App() {
                 startYear={inputs.startYear}
                 startMonth={inputs.startMonth}
                 payrollBurdenPct={inputs.payrollBurdenPct}
+                gtmLinkEnabled={inputs.gtmLinkEnabled}
+                gtmRampMonths={inputs.gtmRampMonths}
                 onUpdateHires={handleUpdateHires}
               />
             )}
@@ -775,6 +810,12 @@ export default function App() {
                 months={summary.months}
                 breakEvenMonthIndex={summary.breakEvenMonthIndex}
                 zeroCashMonthIndex={summary.zeroCashMonthIndex}
+                monthOverrides={inputs.monthOverrides}
+                actualsLastMonthIndex={summary.actualsLastMonthIndex}
+                cashVarianceVsPlan={summary.cashVarianceVsPlan}
+                mrrVarianceVsPlan={summary.mrrVarianceVsPlan}
+                onUpdateOverride={handleUpdateOverride}
+                onClearAllOverrides={handleClearAllOverrides}
               />
             )}
           </div>
