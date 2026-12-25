@@ -11,6 +11,7 @@ import { buildSampleActualsCsv, parseActualsCsv } from '../lib/actualsCsv';
 import { formatCurrency, formatSignedCurrency } from '../lib/formatters';
 import { BudgetVsActualsPanel } from './BudgetVsActualsPanel';
 import { AccountingSyncModal } from './AccountingSyncModal';
+import { AnnualPnlPanel } from './AnnualPnlPanel';
 
 interface MonthlyLedgerProps {
   inputs: ModelInputs;
@@ -59,6 +60,7 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
   onApplyReforecast,
 }) => {
   const [filter, setFilter] = useState<LedgerFilter>('all');
+  const [ledgerView, setLedgerView] = useState<'monthly' | 'quarterly' | 'annual'>('monthly');
   const [showImportDrawer, setShowImportDrawer] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showWorkingCapitalCols, setShowWorkingCapitalCols] = useState(false);
@@ -192,16 +194,46 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Month-by-Month Financial Ledger & Actuals Overrides
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Edit cells directly or paste/upload CSV actuals to reconcile plan variance. Subsequent
-            months chain automatically.
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-base font-semibold text-slate-900">
+              {ledgerView === 'monthly'
+                ? 'Month-by-Month Financial Ledger & Actuals Overrides'
+                : ledgerView === 'quarterly'
+                ? 'Quarterly P&L Rollup Statement'
+                : 'Annual Fiscal P&L Rollup Statement'}
+            </h2>
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
+              {(
+                [
+                  { id: 'monthly', label: 'Monthly Ledger' },
+                  { id: 'quarterly', label: 'Quarterly P&L' },
+                  { id: 'annual', label: 'Annual P&L' },
+                ] as const
+              ).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setLedgerView(v.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    ledgerView === v.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">
+            {ledgerView === 'monthly'
+              ? 'Edit cells directly or paste/upload CSV actuals to reconcile plan variance. Subsequent months chain automatically.'
+              : `Aggregated income statement and SaaS efficiency rollup across ${months.length} months.`}
           </p>
         </div>
 
+        {ledgerView === 'monthly' && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -277,8 +309,20 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
             ))}
           </div>
         </div>
+        )}
       </div>
 
+      {ledgerView !== 'monthly' ? (
+        <div className="p-6">
+          <AnnualPnlPanel
+            inputs={inputs}
+            months={months}
+            granularity={ledgerView}
+            onGranularityChange={(next) => setLedgerView(next)}
+          />
+        </div>
+      ) : (
+        <>
       {/* Import Confirmation Banner */}
       {importFeedback && (
         <div className="flex items-center gap-2 border-b border-green-200 bg-green-50/80 px-6 py-2 text-xs text-green-800">
@@ -751,6 +795,8 @@ export const MonthlyLedger: React.FC<MonthlyLedgerProps> = ({
             </tbody>
           </table>
         </div>
+      )}
+        </>
       )}
       </div>
       <AccountingSyncModal

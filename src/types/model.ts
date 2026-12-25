@@ -64,7 +64,7 @@ export interface ModelInputs {
   scenarioName: string;
   startYear: number;
   startMonth: number; // 1..12
-  horizonMonths: 24 | 36;
+  horizonMonths: 24 | 36 | 48 | 60;
   startingCash: number;
   startingFounderOwnershipPct: number; // Founder ownership % at model start
   startingEsopPoolPct: number; // Starting unallocated + allocated ESOP option pool %
@@ -319,4 +319,95 @@ export interface SavedScenario {
   name: string;
   savedAt: string;
   inputs: ModelInputs;
+}
+
+export interface PeriodPnlRow {
+  key: string;
+  label: string; // e.g. "Year 1 (2027)" or "Q1 2027"
+  periodIndex: number; // 1-indexed
+  monthStart: number;
+  monthEnd: number;
+  monthsCount: number;
+  recognizedRevenue: number;
+  badDebtExpense: number;
+  netRevenue: number;
+  cogs: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  payrollCost: number;
+  salesCommissionCost: number;
+  marketingSpend: number;
+  fixedAndVarOpex: number;
+  totalOpex: number;
+  ebitda: number; // Gross profit - totalOpex
+  ebitdaMarginPct: number;
+  debtInterestPaid: number;
+  netIncome: number; // ebitda - debtInterestPaid
+  cashCollected: number;
+  capitalInjection: number;
+  endingCash: number;
+  endingMrr: number;
+  endingArr: number;
+  yoyArrGrowthPct: number | null;
+  endingHeadcount: number;
+  arrPerEmployee: number;
+  ruleOf40Pct: number | null;
+}
+
+export interface CohortCell {
+  ageMonth: number; // 0..11
+  calendarMonthIndex: number | null;
+  logoRetentionPct: number; // % of starting logos active
+  ndrPct: number; // % of starting cohort MRR retained (incl. expansion)
+  retainedCustomers: number;
+  retainedMrr: number;
+}
+
+export interface CohortRow {
+  cohortIndex: number; // 1-indexed start month
+  label: string; // e.g. "Jan '27"
+  startingCustomers: number;
+  startingMrr: number;
+  cells: CohortCell[];
+}
+
+export interface CohortCurvePoint {
+  ageMonth: number;
+  label: string; // "M0", "M1", ...
+  blendedLogoPct: number;
+  blendedNdrPct: number;
+  selfServeLogoPct: number;
+  enterpriseLogoPct: number;
+  benchmarkLogoPct: number;
+}
+
+export interface CohortRetentionSummary {
+  cohorts: CohortRow[];
+  curve: CohortCurvePoint[];
+  m12LogoRetentionPct: number;
+  m12NdrPct: number;
+  avgMonthlyLogoChurnPct: number;
+}
+
+export type BoardDeckSlideId =
+  | 'overview'
+  | 'unit-economics'
+  | 'cohorts'
+  | 'cash-working-capital'
+  | 'annual-pnl'
+  | 'cap-table'
+  | 'scenarios';
+
+export interface BoardDeckSlideConfig {
+  id: BoardDeckSlideId;
+  title: string;
+  enabled: boolean;
+  note: string;
+}
+
+export interface BoardDeckConfig {
+  deckTitle: string;
+  deckSubtitle: string;
+  presenterNote: string;
+  slides: BoardDeckSlideConfig[];
 }

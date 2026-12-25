@@ -1,6 +1,10 @@
 import {
   BoardStressConfig,
   CashEvent,
+  CohortCell,
+  CohortCurvePoint,
+  CohortRetentionSummary,
+  CohortRow,
   DefaultAliveSolverResult,
   ExitWaterfallRow,
   ModelInputs,
@@ -10,6 +14,7 @@ import {
   MonthlyCloseChecklistItem,
   MonthlyCloseState,
   MonthlyProjection,
+  PeriodPnlRow,
   PlannedHire,
   RollingReforecastResult,
   ScenarioPreset,
@@ -227,6 +232,9 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       usageBillingEnabled: false,
       usageShareOfMrrPct: 20,
       usageGrowthRatePct: 3,
+      dsoDays: 45,
+      delinquencyRatePct: 1.0,
+      dpoDays: 30,
       boardStress: { ...DEFAULT_BOARD_STRESS },
       cashEvents: [
         {
@@ -331,6 +339,9 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       usageBillingEnabled: false,
       usageShareOfMrrPct: 20,
       usageGrowthRatePct: 3,
+      dsoDays: 15,
+      delinquencyRatePct: 1.0,
+      dpoDays: 20,
       boardStress: { ...DEFAULT_BOARD_STRESS },
       cashEvents: [
         {
@@ -436,6 +447,9 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       usageBillingEnabled: false,
       usageShareOfMrrPct: 20,
       usageGrowthRatePct: 3,
+      dsoDays: 40,
+      delinquencyRatePct: 2.5,
+      dpoDays: 15,
       boardStress: { ...DEFAULT_BOARD_STRESS },
       cashEvents: [],
       monthOverrides: {},
@@ -550,9 +564,16 @@ export function normalizeModelInputs(raw: Partial<ModelInputs>): ModelInputs {
       ? Math.min(maxEsop, Math.max(0, raw.startingEsopPoolPct))
       : Math.min(maxEsop, 10);
 
+  const validHorizons = new Set([24, 36, 48, 60]);
+  const horizonMonths: 24 | 36 | 48 | 60 =
+    typeof raw.horizonMonths === 'number' && validHorizons.has(raw.horizonMonths)
+      ? (raw.horizonMonths as 24 | 36 | 48 | 60)
+      : base.horizonMonths;
+
   return {
     ...base,
     ...raw,
+    horizonMonths,
     startingFounderOwnershipPct,
     startingEsopPoolPct,
     segmentedRevenueEnabled:
@@ -937,12 +958,12 @@ function simulateMonths(
     const monthlyGrossBilled = endingMrr * (1 - annualShare);
     const badDebtExpense = monthlyGrossBilled * delinquencyRate;
     const monthlyNetBilled = Math.max(0, monthlyGrossBilled - badDebtExpense);
-    const dsoRatio = Math.min(1, dsoDays / 30);
+    const dsoRatio = dsoDays / 30;
     const accountsReceivable = monthlyNetBilled * dsoRatio;
     const prevAr = prev
       ? prev.accountsReceivable
       : inputs.startingMrr * (1 - annualShare) * (1 - delinquencyRate) * dsoRatio;
-    const monthlyCollectedCash = monthlyNetBilled + prevAr - accountsReceivable;
+    const monthlyCollectedCash = Math.max(0, monthlyNetBilled + prevAr - accountsReceivable);
 
     // Annual upfront billing & Deferred Revenue schedule
     const newAnnualMrr = (newMrr + expansionMrr) * annualShare;
@@ -966,10 +987,10 @@ function simulateMonths(
 
     // Working Capital: Accounts Payable & Vendor DPO lag
     const nonPayrollOpex = fixedOpex + variableOpex + marketingSpend;
-    const dpoRatio = Math.min(1, dpoDays / 30);
+    const dpoRatio = dpoDays / 30;
     const accountsPayable = nonPayrollOpex * dpoRatio;
     const prevAp = prev ? prev.accountsPayable : nonPayrollOpex * dpoRatio;
-    const cashPaidNonPayroll = nonPayrollOpex + prevAp - accountsPayable;
+    const cashPaidNonPayroll = Math.max(0, nonPayrollOpex + prevAp - accountsPayable);
 
     const cashCollected = Math.max(0, monthlyCollectedCash + annualUpfrontCash);
     const workingCapitalBoost = cashCollected - endingMrr;
@@ -2455,4 +2476,271 @@ export function computeRollingReforecast(
     reforecastEndingCash: reforecastSim.endingCashAtHorizon,
   };
 }
+
+/**
+ * Aggregates monthly projections into Annual (12-mo) or Quarterly (3-mo) P&L rollup rows.
+ */
+export function buildPeriodPnlRollup(
+  inputs: ModelInputs,
+  months: MonthlyProjection[],
+  granularity: 'annual' | 'quarterly'
+): PeriodPnlRow[] {
+  const chunkSize = granularity === 'annual' ? 12 : 3;
+  const rows: PeriodPnlRow[] = [];
+
+  for (let startIdx = 0; startIdx < months.length; startIdx += chunkSize) {
+    const slice = months.slice(startIdx, startIdx + chunkSize);
+    if (slice.length === 0) continue;
+
+    const periodIndex = Math.floor(startIdx / chunkSize) + 1;
+    const first = slice[0];
+    const last = slice[slice.length - 1];
+    const startYearLabel = inputs.startYear + Math.floor((inputs.startMonth - 1 + startIdx) / 12);
+    const label =
+      granularity === 'annual'
+        ? `Year ${periodIndex} (${startYearLabel})`
+        : `Q${((periodIndex - 1) % 4) + 1} ${startYearLabel}`;
+
+    const sum = (fn: (m: MonthlyProjection) => number) =>
+      slice.reduce((acc, m) => acc + fn(m), 0);
+
+    const recognizedRevenue = sum((m) => m.endingMrr);
+    const badDebtExpense = sum((m) => m.badDebtExpense || 0);
+    const netRevenue = Math.max(0, recognizedRevenue - badDebtExpense);
+    const cogs = sum((m) => m.cogs);
+    const grossProfit = sum((m) => m.grossProfit);
+    const grossMarginPct = recognizedRevenue > 0 ? (grossProfit / recognizedRevenue) * 100 : 0;
+
+    const payrollCost = sum((m) => m.payrollCost);
+    const salesCommissionCost = sum((m) => m.salesCommissionCost);
+    const marketingSpend = sum((m) => m.marketingSpend);
+    const fixedAndVarOpex = sum((m) => m.fixedOpex + m.variableOpex);
+    const totalOpex = sum((m) => m.totalOpex);
+    const ebitda = grossProfit - totalOpex;
+    const ebitdaMarginPct = recognizedRevenue > 0 ? (ebitda / recognizedRevenue) * 100 : 0;
+    const debtInterestPaid = sum((m) => m.debtInterestPaid);
+    const netIncome = ebitda - debtInterestPaid;
+    const cashCollected = sum((m) => m.cashCollected);
+    const capitalInjection = sum((m) => m.capitalInjection);
+
+    const endingArr = last.arr;
+    const endingHeadcount = last.activeHeadcount;
+    const arrPerEmployee = endingArr / Math.max(1, endingHeadcount);
+
+    let yoyArrGrowthPct: number | null = null;
+    if (granularity === 'annual') {
+      const priorArr =
+        rows.length > 0 ? rows[rows.length - 1].endingArr : inputs.startingMrr * 12;
+      if (priorArr > 0) {
+        yoyArrGrowthPct = ((endingArr - priorArr) / priorArr) * 100;
+      }
+    } else if (rows.length >= 4) {
+      const priorArr = rows[rows.length - 4].endingArr;
+      if (priorArr > 0) {
+        yoyArrGrowthPct = ((endingArr - priorArr) / priorArr) * 100;
+      }
+    }
+
+    const ruleOf40Pct =
+      yoyArrGrowthPct !== null ? yoyArrGrowthPct + ebitdaMarginPct : null;
+
+    rows.push({
+      key: `${granularity}-${periodIndex}`,
+      label,
+      periodIndex,
+      monthStart: first.monthIndex,
+      monthEnd: last.monthIndex,
+      monthsCount: slice.length,
+      recognizedRevenue,
+      badDebtExpense,
+      netRevenue,
+      cogs,
+      grossProfit,
+      grossMarginPct,
+      payrollCost,
+      salesCommissionCost,
+      marketingSpend,
+      fixedAndVarOpex,
+      totalOpex,
+      ebitda,
+      ebitdaMarginPct,
+      debtInterestPaid,
+      netIncome,
+      cashCollected,
+      capitalInjection,
+      endingCash: last.endingCash,
+      endingMrr: last.endingMrr,
+      endingArr,
+      yoyArrGrowthPct,
+      endingHeadcount,
+      arrPerEmployee,
+      ruleOf40Pct,
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * Exports Annual or Quarterly P&L Rollup rows as a transposed spreadsheet-friendly CSV.
+ */
+export function exportPnlRollupCsv(
+  rows: PeriodPnlRow[],
+  granularity: 'annual' | 'quarterly'
+): string {
+  const headers = ['Line Item', ...rows.map((r) => r.label)];
+  const makeRow = (label: string, fn: (r: PeriodPnlRow) => string) =>
+    [label, ...rows.map(fn)].join(',');
+
+  const lines = [
+    headers.join(','),
+    makeRow('Months Included', (r) => `M${r.monthStart}-M${r.monthEnd}`),
+    makeRow('Recognized Revenue (MRR)', (r) => r.recognizedRevenue.toFixed(0)),
+    makeRow('Bad Debt / Delinquency', (r) => (-r.badDebtExpense).toFixed(0)),
+    makeRow('Net Revenue', (r) => r.netRevenue.toFixed(0)),
+    makeRow('COGS', (r) => (-r.cogs).toFixed(0)),
+    makeRow('Gross Profit', (r) => r.grossProfit.toFixed(0)),
+    makeRow('Gross Margin (%)', (r) => r.grossMarginPct.toFixed(1)),
+    makeRow('Payroll & Burden', (r) => (-r.payrollCost).toFixed(0)),
+    makeRow('Sales Commissions', (r) => (-r.salesCommissionCost).toFixed(0)),
+    makeRow('Marketing S&M', (r) => (-r.marketingSpend).toFixed(0)),
+    makeRow('Fixed & Variable OpEx', (r) => (-r.fixedAndVarOpex).toFixed(0)),
+    makeRow('Total OpEx', (r) => (-r.totalOpex).toFixed(0)),
+    makeRow('EBITDA (Operating Income)', (r) => r.ebitda.toFixed(0)),
+    makeRow('EBITDA Margin (%)', (r) => r.ebitdaMarginPct.toFixed(1)),
+    makeRow('Debt Interest', (r) => (-r.debtInterestPaid).toFixed(0)),
+    makeRow('Net Income', (r) => r.netIncome.toFixed(0)),
+    makeRow('Cash Collected', (r) => r.cashCollected.toFixed(0)),
+    makeRow('Capital Injections / Events', (r) => r.capitalInjection.toFixed(0)),
+    makeRow('Ending Cash', (r) => r.endingCash.toFixed(0)),
+    makeRow('Ending ARR', (r) => r.endingArr.toFixed(0)),
+    makeRow(granularity === 'annual' ? 'YoY ARR Growth (%)' : 'YoY ARR Growth (%)', (r) =>
+      r.yoyArrGrowthPct !== null ? r.yoyArrGrowthPct.toFixed(1) : ''
+    ),
+    makeRow('Ending Headcount', (r) => String(r.endingHeadcount)),
+    makeRow('ARR per Employee', (r) => r.arrPerEmployee.toFixed(0)),
+    makeRow('Rule of 40 (%)', (r) => (r.ruleOf40Pct !== null ? r.ruleOf40Pct.toFixed(1) : '')),
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates a realistic 12-month customer cohort retention heatmap and logo churn curve
+ * grounded in live growth, churn, expansion, and segment mix assumptions.
+ */
+export function buildCohortRetentionMatrix(
+  inputs: ModelInputs,
+  months: MonthlyProjection[]
+): CohortRetentionSummary {
+  const maxCohorts = Math.min(12, months.length);
+  const maxAge = 12;
+
+  const selfServeChurn = Math.max(0, inputs.monthlyChurnPct) / 100;
+  const enterpriseChurn = inputs.segmentedRevenueEnabled
+    ? Math.max(0, inputs.enterpriseChurnPct) / 100
+    : selfServeChurn;
+  const entShare = inputs.segmentedRevenueEnabled
+    ? Math.min(1, Math.max(0, inputs.enterpriseSharePct / 100))
+    : 0;
+  const blendedChurn = (1 - entShare) * selfServeChurn + entShare * enterpriseChurn;
+  const expansion = Math.max(0, inputs.expansionRatePct) / 100;
+  const effectiveArpu = inputs.segmentedRevenueEnabled
+    ? (1 - entShare) * inputs.arpu + entShare * inputs.enterpriseArpu
+    : inputs.arpu;
+
+  // Compute realistic survival multiplier with slight onboarding/early-life churn decay
+  const logoRetentionAt = (age: number, baseChurn: number): number => {
+    if (age === 0) return 1;
+    let survival = 1;
+    for (let t = 1; t <= age; t++) {
+      // Early months carry slightly higher churn that stabilizes over tenure
+      const tenureFactor = t === 1 ? 1.18 : t === 2 ? 1.1 : t === 3 ? 1.04 : Math.max(0.75, 1 - (t - 4) * 0.02);
+      const stepChurn = Math.min(0.45, baseChurn * tenureFactor);
+      survival *= 1 - stepChurn;
+    }
+    return survival;
+  };
+
+  const ndrAt = (age: number, baseChurn: number, cohortTilt = 1): number => {
+    if (age === 0) return 1;
+    let value = 1;
+    for (let t = 1; t <= age; t++) {
+      const tenureFactor = t === 1 ? 1.15 : t === 2 ? 1.08 : Math.max(0.78, 1 - (t - 3) * 0.018);
+      const stepChurn = Math.min(0.45, baseChurn * tenureFactor * cohortTilt);
+      // Slight ramp on expansion as accounts adopt product
+      const expFactor = t <= 2 ? 0.65 : t <= 5 ? 0.95 : 1.08;
+      value *= 1 - stepChurn + expansion * expFactor;
+    }
+    return value;
+  };
+
+  const cohorts: CohortRow[] = [];
+  for (let c = 0; c < maxCohorts; c++) {
+    const m = months[c];
+    const startMrr = Math.max(effectiveArpu, Math.round(m.newMrr > 0 ? m.newMrr : m.endingMrr * 0.1));
+    const startCustomers = Math.max(1, Math.round(startMrr / Math.max(1, effectiveArpu)));
+
+    // Deterministic micro-variance per cohort so the heatmap feels authentic across signup months
+    const cohortTilt = 0.92 + ((c * 37) % 17) * 0.01;
+    const cells: CohortCell[] = [];
+
+    for (let age = 0; age < maxAge; age++) {
+      const calIdx = c + age;
+      if (calIdx >= months.length) {
+        cells.push({
+          ageMonth: age,
+          calendarMonthIndex: null,
+          logoRetentionPct: 0,
+          ndrPct: 0,
+          retainedCustomers: 0,
+          retainedMrr: 0,
+        });
+        continue;
+      }
+      const logoRet = logoRetentionAt(age, blendedChurn * cohortTilt);
+      const ndrRet = ndrAt(age, blendedChurn, cohortTilt);
+      cells.push({
+        ageMonth: age,
+        calendarMonthIndex: months[calIdx].monthIndex,
+        logoRetentionPct: logoRet * 100,
+        ndrPct: ndrRet * 100,
+        retainedCustomers: Math.round(startCustomers * logoRet),
+        retainedMrr: Math.round(startMrr * ndrRet),
+      });
+    }
+
+    cohorts.push({
+      cohortIndex: m.monthIndex,
+      label: m.shortDateLabel,
+      startingCustomers: startCustomers,
+      startingMrr: startMrr,
+      cells,
+    });
+  }
+
+  const curve: CohortCurvePoint[] = [];
+  for (let age = 0; age < maxAge; age++) {
+    const benchmarkChurn = 0.008; // ~90%+ annual logo retention benchmark
+    curve.push({
+      ageMonth: age,
+      label: `M${age}`,
+      blendedLogoPct: Number((logoRetentionAt(age, blendedChurn) * 100).toFixed(1)),
+      blendedNdrPct: Number((ndrAt(age, blendedChurn, 1) * 100).toFixed(1)),
+      selfServeLogoPct: Number((logoRetentionAt(age, selfServeChurn) * 100).toFixed(1)),
+      enterpriseLogoPct: Number((logoRetentionAt(age, enterpriseChurn) * 100).toFixed(1)),
+      benchmarkLogoPct: Number((logoRetentionAt(age, benchmarkChurn) * 100).toFixed(1)),
+    });
+  }
+
+  const lastPoint = curve[curve.length - 1];
+  return {
+    cohorts,
+    curve,
+    m12LogoRetentionPct: lastPoint ? lastPoint.blendedLogoPct : 100,
+    m12NdrPct: lastPoint ? lastPoint.blendedNdrPct : 100,
+    avgMonthlyLogoChurnPct: Number((blendedChurn * 100).toFixed(2)),
+  };
+}
+
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { ModelInputs, ModelSummary } from '../types/model';
 import { formatCurrency, formatPercent } from '../lib/formatters';
 import { SensitivityMatrix } from './SensitivityMatrix';
+import { CohortRetentionPanel } from './CohortRetentionPanel';
 
 interface UnitEconomicsPanelProps {
   inputs: ModelInputs;
@@ -278,6 +279,9 @@ export const UnitEconomicsPanel: React.FC<UnitEconomicsPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Cohort Retention Heatmap & Logo Churn Curves */}
+      <CohortRetentionPanel inputs={inputs} months={summary.months} />
 
       {/* 2D Sensitivity Matrix: Churn Rate vs MRR Growth Rate */}
       <SensitivityMatrix

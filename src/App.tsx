@@ -568,7 +568,7 @@ export default function App() {
 
             {/* Horizon Segmented Switch */}
             <div className="flex items-center rounded-lg bg-slate-200/70 p-0.5">
-              {([24, 36] as const).map((h) => (
+              {([24, 36, 48, 60] as const).map((h) => (
                 <button
                   key={h}
                   type="button"

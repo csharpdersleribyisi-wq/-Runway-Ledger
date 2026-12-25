@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
   ArrowDownRight,
-  ArrowUpRight,
-  Calendar,
   Clock,
   DollarSign,
   Info,
@@ -10,18 +8,17 @@ import {
   Wallet,
 } from 'lucide-react';
 import { ModelInputs, ModelSummary } from '../types/model';
-import { formatCurrency, formatPercent, formatSignedCurrency } from '../lib/formatters';
+import { formatCurrency } from '../lib/formatters';
+import { WorkingCapitalChart } from './Charts';
 
 interface WorkingCapitalPanelProps {
   inputs: ModelInputs;
   summary: ModelSummary;
-  onUpdateTiming?: (dsoDays: number, dpoDays: number, delinquencyRatePct: number) => void;
 }
 
 export const WorkingCapitalPanel: React.FC<WorkingCapitalPanelProps> = ({
   inputs,
   summary,
-  onUpdateTiming,
 }) => {
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number>(1);
   const selectedMonth =
@@ -186,6 +183,39 @@ export const WorkingCapitalPanel: React.FC<WorkingCapitalPanelProps> = ({
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Live Working Capital Balance Sheet Chart */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Balance Sheet & Working Capital Trajectory
+            </h3>
+            <p className="text-xs text-slate-500">
+              Cash reserve alongside Accounts Receivable (DSO drag), Deferred Revenue (annual prepay float), and Accounts Payable (DPO terms).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3 bg-teal-700 inline-block" />
+              Ending Cash
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3 bg-sky-600 inline-block" />
+              AR ({inputs.dsoDays}d)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0 w-3 border-t-2 border-dashed border-indigo-600 inline-block" />
+              Deferred Rev
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3 bg-amber-600 inline-block" />
+              AP ({inputs.dpoDays}d)
+            </span>
+          </div>
+        </div>
+        <WorkingCapitalChart months={summary.months} />
       </div>
 
       {/* Monthly Balance Sheet Schedule Table */}

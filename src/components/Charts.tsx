@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { MonteCarloMonthBand, MonthlyProjection } from '../types/model';
+import { CohortCurvePoint, MonteCarloMonthBand, MonthlyProjection } from '../types/model';
 import { CashWaterfallStep } from '../lib/financialModel';
 import { formatCurrency, formatSignedCurrency } from '../lib/formatters';
 
@@ -162,7 +162,7 @@ export const CashRunwayChart: React.FC<CashRunwayChartProps> = ({
   const zeroCashInHorizon =
     zeroCashMonthIndex !== null && zeroCashMonthIndex <= months.length ? zeroCashMonthIndex : null;
 
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -594,7 +594,7 @@ export const BurnAndRevenueChart: React.FC<BurnAndRevenueChartProps> = ({ months
 
   const zeroY = yFor(0);
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -861,7 +861,7 @@ export const MrrAndHeadcountChart: React.FC<MrrAndHeadcountChartProps> = ({ mont
   }, [months, plotH, plotW, pad.left, pad.top]);
 
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -1098,7 +1098,7 @@ export const BoardCasesChart: React.FC<BoardCasesChartProps> = ({
   }, [downsideMonths, baseMonths, upsideMonths, startingCash, plotH, plotW, pad.left, pad.top]);
 
   const zeroY = yFor(0);
-  const xTickStep = baseMonths.length <= 24 ? 3 : 6;
+  const xTickStep = baseMonths.length <= 24 ? 3 : baseMonths.length <= 48 ? 6 : 12;
   const hoveredBase = hoverIdx !== null ? baseMonths[hoverIdx] : null;
   const hoveredDown = hoverIdx !== null ? downsideMonths[hoverIdx] : null;
   const hoveredUp = hoverIdx !== null ? upsideMonths[hoverIdx] : null;
@@ -1498,7 +1498,7 @@ export const DepartmentOpexChart: React.FC<DepartmentOpexChartProps> = ({ months
   }, [months, plotH, plotW, pad.left, pad.top]);
 
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -1700,7 +1700,7 @@ export const MrrBridgeChart: React.FC<MrrBridgeChartProps> = ({ months }) => {
 
   const zeroY = yFor(0);
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -1938,7 +1938,7 @@ export const CashMonteCarloChart: React.FC<CashMonteCarloChartProps> = ({
 
   const zeroY = yFor(0);
   const hovered = hoverIdx !== null ? bands[hoverIdx] : null;
-  const xTickStep = bands.length <= 24 ? 3 : 6;
+  const xTickStep = bands.length <= 24 ? 3 : bands.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -2233,7 +2233,7 @@ export const ActualVsPlanChart: React.FC<ActualVsPlanChartProps> = ({ months, me
 
   const hovered = hoverIdx !== null ? months[hoverIdx] : null;
   const hoveredVals = hovered ? getValues(hovered) : null;
-  const xTickStep = months.length <= 24 ? 3 : 6;
+  const xTickStep = months.length <= 24 ? 3 : months.length <= 48 ? 6 : 12;
 
   return (
     <div className="relative w-full select-none">
@@ -2455,6 +2455,400 @@ export const ActualVsPlanChart: React.FC<ActualVsPlanChartProps> = ({ months, me
     </div>
   );
 };
+
+interface WorkingCapitalChartProps {
+  months: MonthlyProjection[];
+}
+
+export const WorkingCapitalChart: React.FC<WorkingCapitalChartProps> = ({ months }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 270;
+  const pad = { top: 24, right: 24, bottom: 38, left: 68 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { minVal, ticks, xFor, yFor, cashPath, arPath, apPath, defRevPath, cashArea } = useMemo(() => {
+    const vals: number[] = [0];
+    for (const m of months) {
+      vals.push(
+        m.endingCash,
+        m.accountsReceivable || 0,
+        m.accountsPayable || 0,
+        m.deferredRevenue || 0
+      );
+    }
+    const { min, max, ticks: t } = getNiceTicks(Math.min(...vals), Math.max(...vals), 5);
+    const range = max - min || 1;
+    const xFn = (i: number) =>
+      pad.left + (months.length > 1 ? (i / (months.length - 1)) * plotW : plotW / 2);
+    const yFn = (v: number) => pad.top + plotH - ((v - min) / range) * plotH;
+
+    const toPath = (get: (m: MonthlyProjection) => number) =>
+      months
+        .map((m, i) => `${i === 0 ? 'M' : 'L'} ${xFn(i).toFixed(1)} ${yFn(get(m)).toFixed(1)}`)
+        .join(' ');
+
+    const cPath = toPath((m) => m.endingCash);
+    const zeroY = yFn(Math.max(min, 0));
+    const lastX = xFn(Math.max(0, months.length - 1)).toFixed(1);
+    const firstX = xFn(0).toFixed(1);
+    const area =
+      months.length > 0 ? `${cPath} L ${lastX} ${zeroY.toFixed(1)} L ${firstX} ${zeroY.toFixed(1)} Z` : '';
+
+    return {
+      minVal: min,
+      ticks: t,
+      xFor: xFn,
+      yFor: yFn,
+      cashPath: cPath,
+      arPath: toPath((m) => m.accountsReceivable || 0),
+      apPath: toPath((m) => m.accountsPayable || 0),
+      defRevPath: toPath((m) => m.deferredRevenue || 0),
+      cashArea: area,
+    };
+  }, [months, plotW, plotH]);
+
+  const stride = Math.max(1, Math.ceil(months.length / 8));
+  const hovered = hoverIdx !== null ? months[hoverIdx] : null;
+
+  return (
+    <div className="relative w-full" onMouseLeave={() => setHoverIdx(null)}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto block select-none"
+        role="img"
+        aria-label="Working Capital Balance Sheet chart showing Ending Cash, Accounts Receivable, Accounts Payable, and Deferred Revenue"
+      >
+        <defs>
+          <linearGradient id="wcCashFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#0f766e" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#0f766e" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          return (
+            <g key={`wc-tick-${tick}`}>
+              <line
+                x1={pad.left}
+                x2={width - pad.right}
+                y1={y}
+                y2={y}
+                stroke={tick === 0 ? '#94a3b8' : '#e2e8f0'}
+                strokeWidth={tick === 0 ? 1.2 : 1}
+              />
+              <text
+                x={pad.left - 10}
+                y={y + 4}
+                textAnchor="end"
+                className="fill-slate-500 text-[11px] font-mono"
+              >
+                {formatCurrency(tick, true)}
+              </text>
+            </g>
+          );
+        })}
+
+        {months.map((m, i) => {
+          const show = i === 0 || i === months.length - 1 || i % stride === 0;
+          if (!show) return null;
+          return (
+            <text
+              key={`wc-x-${m.monthIndex}`}
+              x={xFor(i)}
+              y={height - 12}
+              textAnchor="middle"
+              className="fill-slate-500 text-[10px] font-mono"
+            >
+              {m.shortDateLabel}
+            </text>
+          );
+        })}
+
+        {minVal <= 0 && (
+          <line
+            x1={pad.left}
+            x2={width - pad.right}
+            y1={yFor(0)}
+            y2={yFor(0)}
+            stroke="#94a3b8"
+            strokeDasharray="3 3"
+          />
+        )}
+
+        {cashArea && <path d={cashArea} fill="url(#wcCashFill)" />}
+        <path d={cashPath} fill="none" stroke="#0f766e" strokeWidth={2.4} />
+        <path d={arPath} fill="none" stroke="#0284c7" strokeWidth={2} />
+        <path d={defRevPath} fill="none" stroke="#4f46e5" strokeWidth={1.8} strokeDasharray="5 3" />
+        <path d={apPath} fill="none" stroke="#d97706" strokeWidth={1.9} />
+
+        {hoverIdx !== null && hovered && (
+          <g>
+            <line
+              x1={xFor(hoverIdx)}
+              x2={xFor(hoverIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#64748b"
+              strokeDasharray="3 3"
+            />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.endingCash)} r={4} fill="#0f766e" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.accountsReceivable || 0)} r={3.5} fill="#0284c7" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.deferredRevenue || 0)} r={3.5} fill="#4f46e5" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.accountsPayable || 0)} r={3.5} fill="#d97706" stroke="#fff" strokeWidth={1.5} />
+          </g>
+        )}
+
+        {months.map((m, i) => {
+          const colW = plotW / Math.max(1, months.length);
+          return (
+            <rect
+              key={`wc-hit-${m.monthIndex}`}
+              x={xFor(i) - colW / 2}
+              y={pad.top}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-60 rounded-lg border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > months.length * 0.65 ? undefined : '80px',
+            right: hoverIdx > months.length * 0.65 ? '28px' : undefined,
+          }}
+        >
+          <div className="font-semibold text-slate-900 border-b border-slate-100 pb-1 mb-1.5">
+            M{hovered.monthIndex} · {hovered.dateLabel}
+          </div>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex justify-between">
+              <span className="font-sans text-teal-800">Ending Cash</span>
+              <span className="font-semibold text-slate-900">{formatCurrency(hovered.endingCash, true)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-sky-700">Receivables (AR)</span>
+              <span className="text-slate-800">{formatCurrency(hovered.accountsReceivable || 0, true)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-indigo-700">Deferred Revenue</span>
+              <span className="text-slate-800">{formatCurrency(hovered.deferredRevenue || 0, true)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-amber-700">Payables (AP)</span>
+              <span className="text-slate-800">{formatCurrency(hovered.accountsPayable || 0, true)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface CohortRetentionCurveChartProps {
+  curve: CohortCurvePoint[];
+  segmentedEnabled: boolean;
+}
+
+export const CohortRetentionCurveChart: React.FC<CohortRetentionCurveChartProps> = ({
+  curve,
+  segmentedEnabled,
+}) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 840;
+  const height = 240;
+  const pad = { top: 20, right: 24, bottom: 34, left: 52 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const { minPct, maxPct, ticks, xFor, yFor, paths } = useMemo(() => {
+    const vals: number[] = [100, 60];
+    for (const p of curve) {
+      vals.push(p.blendedLogoPct, p.blendedNdrPct, p.benchmarkLogoPct);
+      if (segmentedEnabled) {
+        vals.push(p.selfServeLogoPct, p.enterpriseLogoPct);
+      }
+    }
+    const min = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10);
+    const max = Math.ceil((Math.max(...vals) + 5) / 10) * 10;
+    const step = max - min > 60 ? 20 : 10;
+    const t: number[] = [];
+    for (let v = min; v <= max + 0.1; v += step) t.push(v);
+
+    const range = max - min || 1;
+    const xFn = (i: number) =>
+      pad.left + (curve.length > 1 ? (i / (curve.length - 1)) * plotW : plotW / 2);
+    const yFn = (v: number) => pad.top + plotH - ((v - min) / range) * plotH;
+
+    const toPath = (get: (p: CohortCurvePoint) => number) =>
+      curve
+        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xFn(i).toFixed(1)} ${yFn(get(p)).toFixed(1)}`)
+        .join(' ');
+
+    return {
+      minPct: min,
+      maxPct: max,
+      ticks: t,
+      xFor: xFn,
+      yFor: yFn,
+      paths: {
+        ndr: toPath((p) => p.blendedNdrPct),
+        logo: toPath((p) => p.blendedLogoPct),
+        selfServe: toPath((p) => p.selfServeLogoPct),
+        enterprise: toPath((p) => p.enterpriseLogoPct),
+        benchmark: toPath((p) => p.benchmarkLogoPct),
+      },
+    };
+  }, [curve, segmentedEnabled, plotW, plotH]);
+
+  const hovered = hoverIdx !== null ? curve[hoverIdx] : null;
+
+  return (
+    <div className="relative w-full" onMouseLeave={() => setHoverIdx(null)}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-auto block select-none"
+        role="img"
+        aria-label="Cohort retention and logo churn curves over months 0 through 11"
+      >
+        {ticks.map((tick) => {
+          const y = yFor(tick);
+          return (
+            <g key={`coh-tick-${tick}`}>
+              <line
+                x1={pad.left}
+                x2={width - pad.right}
+                y1={y}
+                y2={y}
+                stroke={tick === 100 ? '#94a3b8' : '#e2e8f0'}
+                strokeDasharray={tick === 100 ? '4 2' : undefined}
+              />
+              <text
+                x={pad.left - 8}
+                y={y + 4}
+                textAnchor="end"
+                className="fill-slate-500 text-[10px] font-mono"
+              >
+                {tick}%
+              </text>
+            </g>
+          );
+        })}
+
+        {curve.map((p, i) => (
+          <text
+            key={`coh-x-${p.ageMonth}`}
+            x={xFor(i)}
+            y={height - 10}
+            textAnchor="middle"
+            className="fill-slate-500 text-[10px] font-mono"
+          >
+            {p.label}
+          </text>
+        ))}
+
+        {/* Benchmark line */}
+        <path
+          d={paths.benchmark}
+          fill="none"
+          stroke="#94a3b8"
+          strokeWidth={1.6}
+          strokeDasharray="5 4"
+        />
+
+        {segmentedEnabled && (
+          <>
+            <path d={paths.enterprise} fill="none" stroke="#6366f1" strokeWidth={1.8} />
+            <path d={paths.selfServe} fill="none" stroke="#d97706" strokeWidth={1.8} />
+          </>
+        )}
+
+        <path d={paths.logo} fill="none" stroke="#0284c7" strokeWidth={2.2} />
+        <path d={paths.ndr} fill="none" stroke="#0f766e" strokeWidth={2.5} />
+
+        {hoverIdx !== null && hovered && minPct <= maxPct && (
+          <g>
+            <line
+              x1={xFor(hoverIdx)}
+              x2={xFor(hoverIdx)}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              stroke="#64748b"
+              strokeDasharray="3 3"
+            />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.blendedNdrPct)} r={4} fill="#0f766e" stroke="#fff" strokeWidth={1.5} />
+            <circle cx={xFor(hoverIdx)} cy={yFor(hovered.blendedLogoPct)} r={3.5} fill="#0284c7" stroke="#fff" strokeWidth={1.5} />
+          </g>
+        )}
+
+        {curve.map((p, i) => {
+          const colW = plotW / Math.max(1, curve.length);
+          return (
+            <rect
+              key={`coh-hit-${p.ageMonth}`}
+              x={xFor(i) - colW / 2}
+              y={pad.top}
+              width={colW}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+
+      {hoverIdx !== null && hovered && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 w-56 rounded-lg border border-slate-200 bg-white/95 p-2.5 shadow-sm backdrop-blur-xs text-xs"
+          style={{
+            left: hoverIdx > curve.length * 0.6 ? undefined : '64px',
+            right: hoverIdx > curve.length * 0.6 ? '28px' : undefined,
+          }}
+        >
+          <div className="font-semibold text-slate-900 border-b border-slate-100 pb-1 mb-1">
+            Tenure {hovered.label}
+          </div>
+          <div className="space-y-0.5 font-mono tabular-nums text-[11px]">
+            <div className="flex justify-between">
+              <span className="font-sans text-teal-800">Blended NDR</span>
+              <span className="font-semibold text-slate-900">{hovered.blendedNdrPct.toFixed(1)}%</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="font-sans text-sky-700">Blended Logo</span>
+              <span className="text-slate-800">{hovered.blendedLogoPct.toFixed(1)}%</span>
+            </div>
+            {segmentedEnabled && (
+              <>
+                <div className="flex justify-between">
+                  <span className="font-sans text-indigo-700">Enterprise Logo</span>
+                  <span className="text-slate-800">{hovered.enterpriseLogoPct.toFixed(1)}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-sans text-amber-700">Self-Serve Logo</span>
+                  <span className="text-slate-800">{hovered.selfServeLogoPct.toFixed(1)}%</span>
+                </div>
+              </>
+            )}
+            <div className="flex justify-between border-t border-slate-100 pt-0.5 mt-0.5 text-slate-500">
+              <span className="font-sans">Benchmark Logo</span>
+              <span>{hovered.benchmarkLogoPct.toFixed(1)}%</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 
 
 
